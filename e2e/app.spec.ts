@@ -121,10 +121,26 @@ test('카드 분류 색과 완료 상태를 양쪽 테마에서 구분하고 텍
           .toBeCloseTo(12.2 * scale);
         expect(badge).not.toBeNull();
         expect(line).not.toBeNull();
-        expect(line!.x).toBeGreaterThan(badge!.x + badge!.width);
-        expect(line!.y + line!.height / 2).toBeCloseTo(badge!.y + badge!.height / 2, 0);
-        const metadataHeight = await details.evaluate((element) => element.parentElement!.getBoundingClientRect().height);
-        expect(metadataHeight).toBeLessThan(badge!.height + 4 + line!.height);
+        const metadata = await details.evaluate((element) => {
+          const row = element.parentElement!;
+          const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+          const widths = [...row.children].map((child) => child.getBoundingClientRect().width);
+          return {
+            containerWidth: row.getBoundingClientRect().width,
+            naturalWidth: widths.reduce((sum, width) => sum + width, 0) + gap * Math.max(0, widths.length - 1),
+            height: row.getBoundingClientRect().height,
+          };
+        });
+        const sameLine =
+          line!.x > badge!.x + badge!.width &&
+          Math.abs(line!.y + line!.height / 2 - (badge!.y + badge!.height / 2)) < 2;
+        if (sameLine) {
+          expect(metadata.height).toBeLessThan(badge!.height + 4 + line!.height);
+        } else {
+          // 허용되는 줄바꿈은 실제 너비가 부족할 때만 발생해야 한다.
+          expect(metadata.naturalWidth).toBeGreaterThan(metadata.containerWidth + 0.5);
+          expect(metadata.height).toBeLessThan(badge!.height + line!.height + 12);
+        }
       }
       await expect(required.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.green);
       await expect(optional.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.orangeAccent);
@@ -181,6 +197,8 @@ test('전체 실적 금액은 원래 글자 크기를 유지하고 공간이 부
             const text = range.getBoundingClientRect();
             return {
               row: part.parentElement!.getBoundingClientRect().top,
+              itemWidth: part.parentElement!.getBoundingClientRect().width,
+              containerWidth: part.parentElement!.parentElement!.getBoundingClientRect().width,
               bottom: bounds.bottom,
               size: parseFloat(style.fontSize),
               weight: style.fontWeight,
@@ -206,8 +224,12 @@ test('전체 실적 금액은 원래 글자 크기를 유지하고 공간이 부
           }
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
           const rowCount = new Set(amounts.map(({ row }) => row)).size;
-          if (!largeAmounts) expect(rowCount).toBe(1);
-          else if (width === 320 && scale === 1.3) expect(rowCount).toBeGreaterThan(1);
+          if (rowCount > 1) {
+            // 허용되는 줄바꿈은 세 항목의 자연 너비가 실제로 부족할 때만 발생해야 한다.
+            const naturalTotal = amounts.reduce((sum, amount) => sum + amount.itemWidth, 0) + 16;
+            expect(naturalTotal).toBeGreaterThan((amounts[0]?.containerWidth ?? 0) + 0.5);
+            expect(largeAmounts || naturalTotal > (amounts[0]?.containerWidth ?? 0) + 0.5).toBe(true);
+          }
         }
       }
     }

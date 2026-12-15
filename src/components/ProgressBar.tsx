@@ -4,13 +4,14 @@ interface ProgressBarProps {
   value: number;
   label: string;
   className?: string;
-  /** 카드 분류 색상. 지정하면 완료 여부와 관계없이 해당 색상을 유지한다. */
+  /** 미완료 상태의 채움색 */
   barClassName?: string;
+  completed?: boolean;
 }
 
-export function ProgressBar({ value, label, className, barClassName }: ProgressBarProps) {
+export function ProgressBar({ value, label, className, barClassName, completed = value >= 100 }: ProgressBarProps) {
   const percent = progressPercent(value);
-  const tone = barClassName ?? (percent >= 100 ? 'bg-emerald-500' : 'bg-indigo-500');
+  const tone = completed ? 'bg-emerald-700 dark:bg-emerald-300' : (barClassName ?? 'bg-indigo-500');
 
   return (
     <div

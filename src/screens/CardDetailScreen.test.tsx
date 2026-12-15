@@ -231,16 +231,16 @@ describe('카드 상세 화면', () => {
   it('필수 카드는 파랑 색상 체계를 적용하고 완료 배지는 초록으로 표시한다', async () => {
     await setupCard([100_000], current, 'required');
     const summary = screen.getByRole('region', { name: '카드 실적 요약' });
-    expect(summary).toHaveClass('bg-blue-50', 'border-blue-300');
-    expect(summary.querySelector('.bg-blue-500')).not.toBeNull();
+    expect(summary).toHaveClass('bg-[#DBEAFE]', 'dark:bg-[#193B70]', 'border-l-[6px]', 'border-l-blue-700');
+    expect(summary.querySelector('.bg-emerald-700')).not.toBeNull();
     expect(within(summary).getByText('목표 달성')).toHaveClass('bg-emerald-100');
   });
 
   it('선택 카드는 주황 색상 체계를 적용한다', async () => {
     await setupCard([10_000], current, 'optional');
     const summary = screen.getByRole('region', { name: '카드 실적 요약' });
-    expect(summary).toHaveClass('bg-orange-50', 'border-orange-300');
-    expect(summary.querySelector('.bg-orange-500')).not.toBeNull();
+    expect(summary).toHaveClass('bg-orange-100', 'border-l-[6px]', 'border-l-orange-700');
+    expect(summary.querySelector('.bg-orange-700')).not.toBeNull();
     expect(within(summary).queryByText('목표 달성')).not.toBeInTheDocument();
   });
 

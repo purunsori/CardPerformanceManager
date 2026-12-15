@@ -2,7 +2,7 @@ import { formatWon } from '../domain/money';
 import { progressPercent, type Totals } from '../domain/calculations';
 import type { Category } from '../domain/types';
 import { CATEGORY_LABELS } from '../domain/types';
-import { CATEGORY_THEME } from '../lib/categoryTheme';
+import { CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
 import { ProgressBar } from './ProgressBar';
 
 export function SummaryPanel({ totals }: { totals: Totals }) {
@@ -21,7 +21,7 @@ export function SummaryPanel({ totals }: { totals: Totals }) {
         </div>
         <div>
           <p className="hint">남은 잔액</p>
-          <p className="tabular mt-1 text-lg font-bold text-emerald-600 dark:text-emerald-400">
+          <p className="tabular mt-1 text-lg font-bold text-emerald-800 dark:text-emerald-200">
             {formatWon(totals.balance)}
           </p>
         </div>
@@ -40,15 +40,16 @@ export function SummaryPanel({ totals }: { totals: Totals }) {
 
 export function CategorySummary({ category, totals }: { category: Category; totals: Totals }) {
   const theme = CATEGORY_THEME[category];
+  const allCompleted = totals.cardCount > 0 && totals.completedCount === totals.cardCount;
 
   return (
     <section
       aria-label={`${CATEGORY_LABELS[category]} 분류 요약`}
-      className={`panel p-3 ${theme.summary}`}
+      className={`panel p-3 ${theme.card}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-1">
-        <h3 className={`text-sm font-bold ${theme.label}`}>{CATEGORY_LABELS[category]}</h3>
-        <span className={`badge ${theme.badge}`}>
+        <h3 className={`text-sm font-bold ${theme.label}`}>{CATEGORY_LABELS[category]} 카드</h3>
+        <span className={`badge ${allCompleted ? COMPLETED_BADGE : theme.badge}`}>
           완료 {totals.completedCount}/{totals.cardCount}
         </span>
       </div>

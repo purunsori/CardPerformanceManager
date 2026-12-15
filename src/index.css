@@ -96,6 +96,10 @@
   .hint {
     @apply text-xs text-slate-500 dark:text-slate-400;
   }
+
+  .category-surface .hint {
+    @apply text-slate-700 dark:text-slate-200;
+  }
 }
 
 @layer utilities {

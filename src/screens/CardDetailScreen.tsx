@@ -17,7 +17,7 @@ import { formatSeoulDateTime, isValidMonthKey, monthLabel } from '../domain/mont
 import type { EntryRecord } from '../domain/types';
 import { CATEGORY_LABELS } from '../domain/types';
 import { useMonthView } from '../hooks/useMonthView';
-import { CATEGORY_THEME } from '../lib/categoryTheme';
+import { CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
 
 /** 개별 카드 상세: 사용금액 입력/수정/삭제와 내역 관리. */
 export function CardDetailScreen() {
@@ -135,13 +135,13 @@ export function CardDetailScreen() {
             <section aria-label="카드 실적 요약" className={`panel ${theme?.card ?? ''}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`badge ${theme?.badge ?? ''}`}>
-                  {CATEGORY_LABELS[card.category]}
+                    {CATEGORY_LABELS[card.category]} 카드
                 </span>
                 <span className="badge bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                   할인율 {card.rate}%
                 </span>
                 {card.completed ? (
-                  <span className="badge bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
+                  <span className={`badge ${COMPLETED_BADGE}`}>
                     목표 달성
                   </span>
                 ) : null}
@@ -154,13 +154,13 @@ export function CardDetailScreen() {
                 </div>
                 <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
                   <dt className="hint">누적 사용</dt>
-                  <dd className="tabular mt-1 text-lg font-bold text-indigo-600 dark:text-indigo-400">
+                  <dd className="tabular mt-1 text-lg font-bold text-indigo-800 dark:text-indigo-200">
                     {formatWon(card.cumulative)}
                   </dd>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
                   <dt className="hint">남은 잔액</dt>
-                  <dd className="tabular mt-1 text-lg font-bold text-emerald-600 dark:text-emerald-400">
+                  <dd className="tabular mt-1 text-lg font-bold text-emerald-800 dark:text-emerald-200">
                     {formatWon(card.balance)}
                   </dd>
                 </div>
@@ -174,6 +174,7 @@ export function CardDetailScreen() {
                 value={card.progress}
                 label={`${card.name} 달성률`}
                 barClassName={theme?.progress}
+                completed={card.completed}
               />
               {card.excess > 0 ? (
                 <p className="hint mt-2">목표를 {formatWon(card.excess)} 초과했습니다.</p>

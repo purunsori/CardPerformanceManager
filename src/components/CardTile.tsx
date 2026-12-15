@@ -3,7 +3,7 @@ import type { CardSummary } from '../domain/calculations';
 import { progressPercent } from '../domain/calculations';
 import { formatWon } from '../domain/money';
 import { CATEGORY_LABELS } from '../domain/types';
-import { CATEGORY_THEME } from '../lib/categoryTheme';
+import { CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
 import { ChevronRightIcon } from './Icons';
 import { ProgressBar } from './ProgressBar';
 
@@ -13,25 +13,23 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
   return (
     <Link
       to={`/cards/${card.cardId}?month=${month}`}
-      className={`panel block transition-colors ${theme.card} ${theme.interactive}`}
+      className={`panel block transition-shadow hover:shadow-md active:shadow-sm ${theme.card}`}
       aria-label={`${card.name} 상세 보기`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="min-w-0 text-lg font-bold">{card.name}</h3>
+          <h3 className="text-lg font-bold">{card.name}</h3>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <span className={`badge ${theme.badge}`}>{CATEGORY_LABELS[card.category]} 카드</span>
             {card.completed ? (
-              <span className="badge bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
-                완료
-              </span>
+              <span className={`badge ${COMPLETED_BADGE}`}>완료</span>
             ) : null}
           </div>
           <p className="hint mt-1">
-            <span className={`font-semibold ${theme.label}`}>{CATEGORY_LABELS[card.category]}</span>
-            {' · '}할인율 {card.rate}% · 내역 {card.entryCount}건
+            할인율 {card.rate}% · 내역 {card.entryCount}건
           </p>
         </div>
-        <ChevronRightIcon className="mt-1 h-5 w-5 shrink-0 text-slate-400" />
+        <ChevronRightIcon className="mt-1 h-5 w-5 shrink-0 text-slate-600 dark:text-slate-300" />
       </div>
 
       <dl className="metric-grid mt-3 gap-2 text-sm">
@@ -41,13 +39,13 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
         </div>
         <div>
           <dt className="hint">누적</dt>
-          <dd className="tabular text-base font-bold text-indigo-600 dark:text-indigo-400">
+          <dd className="tabular text-base font-bold text-indigo-800 dark:text-indigo-200">
             {formatWon(card.cumulative)}
           </dd>
         </div>
         <div>
           <dt className="hint">잔액</dt>
-          <dd className="tabular text-base font-bold text-emerald-600 dark:text-emerald-400">
+          <dd className="tabular text-base font-bold text-emerald-800 dark:text-emerald-200">
             {formatWon(card.balance)}
           </dd>
         </div>
@@ -59,6 +57,7 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
           label={`${card.name} 달성률`}
           className="mt-0 flex-1"
           barClassName={theme.progress}
+          completed={card.completed}
         />
         <span className="tabular shrink-0 text-right text-xs font-semibold">
           {progressPercent(card.progress)}%

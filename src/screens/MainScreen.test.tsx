@@ -142,17 +142,17 @@ describe('메인 화면', () => {
     renderApp('/');
 
     const requiredLink = await screen.findByRole('link', { name: '필수 카드 상세 보기' });
-    expect(requiredLink).toHaveClass('bg-blue-50', 'border-blue-300');
-    expect(requiredLink.querySelector('.bg-blue-500')).not.toBeNull();
+    expect(requiredLink).toHaveClass('bg-[#DBEAFE]', 'dark:bg-[#193B70]', 'border-l-[6px]', 'border-l-blue-700');
+    expect(requiredLink.querySelector('.bg-emerald-700')).not.toBeNull();
     expect(within(requiredLink).getByText('완료')).toHaveClass('bg-emerald-100');
 
     const optionalLink = screen.getByRole('link', { name: '선택 카드 상세 보기' });
-    expect(optionalLink).toHaveClass('bg-orange-50', 'border-orange-300');
-    expect(optionalLink.querySelector('.bg-orange-500')).not.toBeNull();
+    expect(optionalLink).toHaveClass('bg-orange-100', 'border-l-[6px]', 'border-l-orange-700');
+    expect(optionalLink.querySelector('.bg-orange-700')).not.toBeNull();
     expect(within(optionalLink).queryByText('완료')).not.toBeInTheDocument();
 
-    expect(screen.getByRole('region', { name: '필수 분류 요약' })).toHaveClass('bg-blue-50');
-    expect(screen.getByRole('region', { name: '선택 분류 요약' })).toHaveClass('bg-orange-50');
+    expect(screen.getByRole('region', { name: '필수 분류 요약' })).toHaveClass('bg-[#DBEAFE]', 'border-l-blue-700');
+    expect(screen.getByRole('region', { name: '선택 분류 요약' })).toHaveClass('bg-orange-100', 'border-l-orange-700');
   });
 
   it('카드가 없으면 빈 상태 안내와 카드 추가 버튼을 보여준다', async () => {

@@ -1,6 +1,6 @@
 ﻿import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 /** 한국 시간(Asia/Seoul) 기준 월 라벨. 예: 2026년 12월 */
 function seoulMonthLabel(offset = 0): string {
@@ -18,12 +18,13 @@ function seoulMonthLabel(offset = 0): string {
   }).format(base);
 }
 
-async function createCard(page: Page, name: string, target: string): Promise<void> {
+async function createCard(page: Page, name: string, target: string, category = '필수'): Promise<void> {
   await page.goto('./#/cards/new');
   await expect(page.getByRole('heading', { level: 1, name: '카드 추가' })).toBeVisible();
   await page.getByLabel('카드 이름').fill(name);
   await page.getByLabel('할인율 (%)').fill('10');
   await page.getByLabel('월 목표 실적 (원)').fill(target);
+  await page.getByRole('radio', { name: category }).check();
   await page.getByRole('button', { name: '카드 추가' }).click();
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }
@@ -49,6 +50,94 @@ test('모바일 메인 화면은 배포 하위 경로에서 열리고 사용금�
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(viewportOverflow).toBeLessThanOrEqual(1);
+});
+
+test('카드 분류 색과 완료 상태를 양쪽 테마에서 구분하고 텍스트 명암비를 유지한다', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await createCard(page, '파랑 테스트', '100000');
+  await page.getByRole('textbox', { name: '사용금액' }).fill('100000');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('100,000원 추가 완료')).toBeVisible();
+  await createCard(page, '주황 테스트', '100000', '선택');
+  await page.getByRole('textbox', { name: '사용금액' }).fill('99999');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('99,999원 추가 완료')).toBeVisible();
+
+  const checkSurface = async (surface: Locator, background: string, accent: string) => {
+    await expect(surface).toHaveCSS('background-color', background);
+    await expect(surface).toHaveCSS('border-left-width', '6px');
+    await expect(surface).toHaveCSS('border-left-color', accent);
+    const lowContrast = await surface.evaluate((root) => {
+      const rgba = (color: string) => color.match(/[\d.]+/g)!.map(Number);
+      const luminance = (rgb: number[]) => rgb.slice(0, 3).reduce((sum, channel, index) => {
+        const srgb = channel / 255;
+        const linear = srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+        return sum + linear * [0.2126, 0.7152, 0.0722][index]!;
+      }, 0);
+      const compose = (upper: number[], lower: number[]) => {
+        const opacity = upper[3] ?? 1;
+        return lower.map((channel, index) => upper[index]! * opacity + channel * (1 - opacity));
+      };
+      const backgroundOf = (element: Element): number[] => {
+        const rgbaBackground = rgba(getComputedStyle(element).backgroundColor);
+        if (rgbaBackground.length === 3) return rgbaBackground;
+        return compose(rgbaBackground, element.parentElement ? backgroundOf(element.parentElement) : [255, 255, 255]);
+      };
+      return [root, ...root.querySelectorAll('*')].flatMap((element) => {
+        const text = [...element.childNodes]
+          .filter((node) => node.nodeType === Node.TEXT_NODE)
+          .map((node) => node.textContent?.trim()).filter(Boolean).join(' ');
+        if (!text) return [];
+        const background = backgroundOf(element);
+        const a = luminance(compose(rgba(getComputedStyle(element).color), background));
+        const b = luminance(background);
+        const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        return contrast < 4.5 ? [{ text, contrast }] : [];
+      });
+    });
+    expect(lowContrast).toEqual([]);
+  };
+
+  for (const palette of [
+    { theme: '라이트', blue: 'rgb(219, 234, 254)', blueAccent: 'rgb(29, 78, 216)',
+      orange: 'rgb(255, 237, 213)', orangeAccent: 'rgb(194, 65, 12)', green: 'rgb(4, 120, 87)' },
+    { theme: '다크', blue: 'rgb(25, 59, 112)', blueAccent: 'rgb(147, 197, 253)',
+      orange: 'rgb(67, 20, 7)', orangeAccent: 'rgb(253, 186, 116)', green: 'rgb(110, 231, 183)' },
+  ]) {
+    for (const size of ['기본 100%', '크게 115%', '매우 크게 130%']) {
+      await page.goto('./#/settings');
+      await page.getByRole('radio', { name: palette.theme, exact: true }).check();
+      await page.getByRole('radio', { name: size, exact: true }).check();
+      await page.goto('./');
+      const required = page.getByRole('link', { name: '파랑 테스트 상세 보기' });
+      const optional = page.getByRole('link', { name: '주황 테스트 상세 보기' });
+      await expect(required.getByText('필수 카드', { exact: true })).toBeVisible();
+      await expect(optional.getByText('선택 카드', { exact: true })).toBeVisible();
+      await expect(required.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.green);
+      await expect(optional.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.orangeAccent);
+      await expect(optional.getByText('완료', { exact: true })).toHaveCount(0);
+      await checkSurface(required, palette.blue, palette.blueAccent);
+      await checkSurface(optional, palette.orange, palette.orangeAccent);
+      await checkSurface(page.getByRole('region', { name: '필수 분류 요약' }), palette.blue, palette.blueAccent);
+      await checkSurface(page.getByRole('region', { name: '선택 분류 요약' }), palette.orange, palette.orangeAccent);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    }
+    await page.getByRole('link', { name: '파랑 테스트 상세 보기' }).click();
+    const detail = page.getByRole('region', { name: '카드 실적 요약' });
+    await checkSurface(detail, palette.blue, palette.blueAccent);
+    await expect(detail.getByText('목표 달성')).toBeVisible();
+    await expect(detail.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.green);
+    await page.goto('./');
+    await page.getByRole('link', { name: '주황 테스트 상세 보기' }).click();
+    await checkSurface(detail, palette.orange, palette.orangeAccent);
+  }
+
+  const detail = page.getByRole('region', { name: '카드 실적 요약' });
+  await page.getByRole('textbox', { name: '사용금액' }).fill('1');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(detail.getByText('목표 달성')).toBeVisible();
+  await expect(detail.getByRole('progressbar').locator('div')).toHaveCSS('background-color', 'rgb(110, 231, 183)');
+  await checkSurface(detail, 'rgb(67, 20, 7)', 'rgb(253, 186, 116)');
 });
 
 test('카드를 등록하고 상세에서 금액을 입력하면 새로고침 후에도 유지된다', async ({ page }) => {

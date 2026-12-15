@@ -1,4 +1,5 @@
-import { formatWon } from '../domain/money';
+import type { CSSProperties } from 'react';
+import { formatNumber, formatWon } from '../domain/money';
 import { progressPercent, type Totals } from '../domain/calculations';
 import type { Category } from '../domain/types';
 import { CATEGORY_LABELS } from '../domain/types';
@@ -6,26 +7,32 @@ import { CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
 import { ProgressBar } from './ProgressBar';
 
 export function SummaryPanel({ totals }: { totals: Totals }) {
+  const target = formatNumber(totals.target);
+  const used = formatNumber(totals.used);
+  const balance = formatNumber(totals.balance);
+  const amountLength = Math.max(target.length, used.length, balance.length);
+
   return (
     <section aria-label="전체 실적 요약" className="panel">
-      <div className="metric-grid gap-2 text-center">
+      <p id="overall-summary-unit" className="hint mb-2 text-right">단위: 원</p>
+      <dl
+        aria-describedby="overall-summary-unit"
+        className="summary-amounts"
+        style={{ '--summary-amount-length': amountLength } as CSSProperties}
+      >
         <div>
-          <p className="hint">전체 목표</p>
-          <p className="tabular mt-1 text-base font-bold">{formatWon(totals.target)}</p>
+          <dt className="hint">전체 목표</dt>
+          <dd>{target}</dd>
         </div>
         <div>
-          <p className="hint">사용 금액</p>
-          <p className="tabular mt-1 text-lg font-bold text-indigo-600 dark:text-indigo-400">
-            {formatWon(totals.used)}
-          </p>
+          <dt className="hint">사용 금액</dt>
+          <dd className="text-indigo-600 dark:text-indigo-400">{used}</dd>
         </div>
         <div>
-          <p className="hint">남은 잔액</p>
-          <p className="tabular mt-1 text-lg font-bold text-emerald-800 dark:text-emerald-200">
-            {formatWon(totals.balance)}
-          </p>
+          <dt className="hint">남은 잔액</dt>
+          <dd className="text-emerald-800 dark:text-emerald-200">{balance}</dd>
         </div>
-      </div>
+      </dl>
       <div className="mt-4 flex items-center justify-between text-xs">
         <span className="hint">달성률 {progressPercent(totals.progress)}%</span>
         <span className="hint">

@@ -38,10 +38,11 @@ describe('메인 화면', () => {
     expect(screen.queryByRole('button', { name: /사용금액/ })).not.toBeInTheDocument();
 
     const overall = await screen.findByRole('region', { name: '전체 실적 요약' });
-    expect(within(overall).getByText('150,000원')).toBeInTheDocument();
-    expect(within(overall).getByText('120,000원')).toBeInTheDocument();
+    expect(within(overall).getByText('단위: 원')).toBeInTheDocument();
+    expect(within(overall).getByText('150,000')).toBeInTheDocument();
+    expect(within(overall).getByText('120,000')).toBeInTheDocument();
     // 초과 카드(20,000원 초과)와 미달 카드(50,000원 잔액)를 상쇄하지 않는다.
-    expect(within(overall).getByText('50,000원')).toBeInTheDocument();
+    expect(within(overall).getByText('50,000')).toBeInTheDocument();
     expect(overall).toHaveTextContent('완료 1/2장');
 
     const required = screen.getByRole('region', { name: '필수 분류 요약' });
@@ -103,8 +104,8 @@ describe('메인 화면', () => {
     expect(await screen.findByRole('link', { name: '과거 카드 상세 보기' })).toBeInTheDocument();
 
     const overall = await screen.findByRole('region', { name: '전체 실적 요약' });
-    expect(within(overall).getByText('40,000원')).toBeInTheDocument();
-    expect(within(overall).getByText('60,000원')).toBeInTheDocument();
+    expect(within(overall).getByText('40,000')).toBeInTheDocument();
+    expect(within(overall).getByText('60,000')).toBeInTheDocument();
 
     // 과거 월 안내와 현재 달 복귀 버튼이 표시된다.
     expect(screen.getByText(`${monthLabel(previous)} 기록을 보고 있습니다.`)).toBeInTheDocument();

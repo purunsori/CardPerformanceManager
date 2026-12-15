@@ -140,6 +140,81 @@ test('카드 분류 색과 완료 상태를 양쪽 테마에서 구분하고 텍
   await checkSurface(detail, 'rgb(67, 20, 7)', 'rgb(253, 186, 116)');
 });
 
+test('전체 실적 금액은 네 가지 모바일 폭과 글자 크기에서 한 줄로 표시된다', async ({ page }) => {
+  await createCard(page, '요약 배치 소액 카드', '100000');
+  await page.getByRole('textbox', { name: '사용금액' }).fill('30000');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('30,000원 추가 완료')).toBeVisible();
+  await page.setViewportSize({ width: 412, height: 800 });
+  await page.goto('./');
+  const summary = page.getByRole('region', { name: '전체 실적 요약' });
+  const values = summary.locator('dd');
+  await expect(values).toHaveText(['100,000', '30,000', '70,000']);
+  const normal = await values.evaluateAll((parts) => parts.map((part) => ({
+    top: part.getBoundingClientRect().top,
+    size: parseFloat(getComputedStyle(part).fontSize),
+  })));
+  expect(new Set(normal.map(({ top }) => top)).size).toBe(1);
+  for (const { size } of normal) expect(size).toBeCloseTo(18 * 1.15);
+
+  await createCard(page, '요약 배치 고액 카드 A', '999999999');
+  await page.getByRole('textbox', { name: '사용금액' }).fill('654321987');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('654,321,987원 추가 완료')).toBeVisible();
+  await createCard(page, '요약 배치 고액 카드 B', '888888888');
+  await page.getByRole('textbox', { name: '사용금액' }).fill('543219876');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('543,219,876원 추가 완료')).toBeVisible();
+
+  for (const theme of ['라이트', '다크']) {
+    for (const [option, scale] of [['기본 100%', 1], ['크게 115%', 1.15], ['매우 크게 130%', 1.3]] as const) {
+      await page.goto('./#/settings');
+      await page.getByRole('radio', { name: theme, exact: true }).check();
+      await page.getByRole('radio', { name: option, exact: true }).check();
+      await page.goto('./');
+      await expect(summary.getByText('단위: 원', { exact: true })).toBeVisible();
+      await expect(values).toHaveText(['1,888,988,887', '1,197,571,863', '691,417,024']);
+
+      for (const width of [320, 360, 390, 412]) {
+        await page.setViewportSize({ width, height: 800 });
+        const amounts = await values.evaluateAll((parts) => parts.map((part) => {
+          const style = getComputedStyle(part);
+          const bounds = part.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(part);
+          const text = range.getBoundingClientRect();
+          return {
+            row: part.parentElement!.getBoundingClientRect().top,
+            top: bounds.top,
+            size: parseFloat(style.fontSize),
+            whiteSpace: style.whiteSpace,
+            box: { left: bounds.left, right: bounds.right },
+            text: { left: text.left, right: text.right },
+            lines: range.getClientRects().length,
+          };
+        }));
+        for (const amount of amounts) {
+          expect(amount.whiteSpace).toBe('nowrap');
+          expect(amount.lines).toBe(1);
+          expect(amount.text.left).toBeGreaterThanOrEqual(amount.box.left - 0.5);
+          expect(amount.text.right).toBeLessThanOrEqual(amount.box.right + 0.5);
+          expect(amount.size).toBeGreaterThanOrEqual(14 * scale - 0.02);
+          expect(amount.size).toBeLessThanOrEqual(18 * scale + 0.02);
+          expect(amount.size).toBeCloseTo(amounts[0]!.size, 1);
+          const siblings = amounts.filter(({ row }) => row === amount.row);
+          for (const sibling of siblings) expect(sibling.top).toBeCloseTo(amount.top, 1);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        if (width === 320 && scale === 1.3) {
+          expect(new Set(amounts.map(({ row }) => row)).size).toBeGreaterThan(1);
+        }
+      }
+    }
+  }
+
+  await expect(page.getByRole('region', { name: '필수 분류 요약' })).toContainText('1,888,988,887원');
+});
+
 test('카드를 등록하고 상세에서 금액을 입력하면 새로고침 후에도 유지된다', async ({ page }) => {
   await createCard(page, 'E2E 카드', '100000');
 
@@ -169,7 +244,7 @@ test('카드를 등록하고 상세에서 금액을 입력하면 새로고침 �
   await page.goto('./');
   await expect(page.getByRole('link', { name: 'E2E 카드 상세 보기' })).toBeVisible();
   const overall = page.getByRole('region', { name: '전체 실적 요약' });
-  await expect(overall).toContainText('80,000원');
+  await expect(overall.getByText('80,000', { exact: true })).toBeVisible();
   await expect(page.locator('main input, main textarea, main select')).toHaveCount(0);
 });
 
@@ -210,13 +285,13 @@ test('새 달 시작·취소와 이전 달 편집, 월 이동이 동작한다', 
 
   await page.goto('./');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel(1));
-  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('0원');
+  await expect(page.getByRole('region', { name: '전체 실적 요약' }).locator('dd')).toHaveText(['100,000', '0', '100,000']);
 
   // 메인 화면에서 이전 달로 이동하면 보존된 기록이 보인다.
   await page.getByRole('button', { name: '이전 달' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
   const pastOverall = page.getByRole('region', { name: '전체 실적 요약' });
-  await expect(pastOverall).toContainText('120,000원');
+  await expect(pastOverall.getByText('120,000', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '이전 달' })).toBeDisabled();
   await expect(page.getByRole('button', { name: '다음 달' })).toBeEnabled();
 
@@ -246,17 +321,17 @@ test('새 달 시작·취소와 이전 달 편집, 월 이동이 동작한다', 
   // 다른 달(새 달)은 그대로 0원이고, 이전 달 집계는 즉시 반영된다.
   await page.goto('./');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel(1));
-  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('0원');
+  await expect(page.getByRole('region', { name: '전체 실적 요약' }).locator('dd')).toHaveText(['100,000', '0', '100,000']);
   await page.getByRole('button', { name: '이전 달' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
   const pastOverallAfter = page.getByRole('region', { name: '전체 실적 요약' });
-  await expect(pastOverallAfter).toContainText('20,000원');
-  await expect(pastOverallAfter).toContainText('80,000원');
+  await expect(pastOverallAfter.getByText('20,000', { exact: true })).toBeVisible();
+  await expect(pastOverallAfter.getByText('80,000', { exact: true })).toBeVisible();
 
   // 이번 달 버튼으로 현재 작업 월에 즉시 돌아간다.
   await page.getByRole('button', { name: '이번 달' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel(1));
-  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('0원');
+  await expect(page.getByRole('region', { name: '전체 실적 요약' }).locator('dd')).toHaveText(['100,000', '0', '100,000']);
 });
 
 test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 실적에 반영된다', async ({ page }) => {
@@ -305,7 +380,7 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
 
   // 메인 집계와 카드 상세 사용 내역에 반영된다.
   await page.goto('./');
-  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('75,000원');
+  await expect(page.getByRole('region', { name: '전체 실적 요약' }).getByText('75,000', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: '정기 카드 상세 보기' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '정기 카드' })).toBeVisible();
   const entries = page.getByRole('region', { name: '사용 내역' });
@@ -435,7 +510,7 @@ test('팀 저녁식대는 월 변경과 독립적이며 오프라인에서 계�
   await expect(page.getByText(`${seoulMonthLabel(1)}을 시작했습니다.`)).toBeVisible();
   await page.goto('./');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel(1));
-  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('0원');
+  await expect(page.getByRole('region', { name: '전체 실적 요약' }).locator('dd')).toHaveText(['0', '0', '0']);
   await menu.click();
   await expect(page.getByRole('textbox', { name: '팀원' })).toHaveValue('14');
   await expect(page.getByRole('textbox', { name: '그룹장' })).toHaveValue('1');
@@ -497,7 +572,7 @@ test('서비스 워커 등록 후 오프라인에서도 저장된 데이터와 �
   await page.reload();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
   await expect(page.getByRole('link', { name: '오프라인 카드 상세 보기' })).toBeVisible();
-  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('10,000원');
+  await expect(page.getByRole('region', { name: '전체 실적 요약' }).getByText('10,000', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: '설정' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '설정' })).toBeVisible();
   await context.setOffline(false);
@@ -515,9 +590,7 @@ test('앱을 닫았다 다시 열어도 저장한 데이터가 유지된다', as
   await reopened.goto('./');
 
   await expect(reopened.getByRole('link', { name: '재실행 카드 상세 보기' })).toBeVisible();
-  await expect(reopened.getByRole('region', { name: '전체 실적 요약' })).toContainText(
-    '40,000원',
-  );
+  await expect(reopened.getByRole('region', { name: '전체 실적 요약' }).getByText('40,000', { exact: true })).toBeVisible();
 
   await reopened.getByRole('link', { name: '재실행 카드 상세 보기' }).click();
   await expect(reopened.getByRole('region', { name: '사용 내역' })).toContainText('40,000원');
@@ -667,7 +740,7 @@ test('서비스 워커가 새 버전으로 교체되어도 저장된 실적과 �
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-font-size', '130');
     await expect(page.getByRole('link', { name: '업데이트 보존 카드 상세 보기' })).toBeVisible();
-    await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('50,000원');
+    await expect(page.getByRole('region', { name: '전체 실적 요약' }).locator('dd')).toHaveText(['100,000', '50,000', '50,000']);
     await page.getByRole('link', { name: '정기 결제 항목' }).click();
     await expect(page.getByRole('button', { name: '업데이트 보존 항목 완료 취소' })).toBeVisible();
     await page.goto(new URL('#/dinner-calculator', release).href);

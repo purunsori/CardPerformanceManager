@@ -52,7 +52,7 @@ describe('설정 화면', () => {
       await screen.findByRole('heading', { level: 1, name: monthLabel(nextMonth) }),
     ).toBeInTheDocument();
     const overall = await screen.findByRole('region', { name: '전체 실적 요약' });
-    expect(within(overall).getByText('0원')).toBeInTheDocument();
+    expect(within(overall).getByText('0', { selector: 'dd' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '메인 카드 상세 보기' })).toBeInTheDocument();
     expect(isPastMonth(nextMonth)).toBe(false);
   });

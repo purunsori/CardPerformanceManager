@@ -34,8 +34,8 @@ describe('앱 전체 흐름', () => {
 
     const overall = await screen.findByRole('region', { name: '전체 실적 요약' });
     await waitFor(() => {
-      expect(within(overall).getByText('30,000원')).toBeInTheDocument();
-      expect(within(overall).getByText('170,000원')).toBeInTheDocument();
+      expect(within(overall).getByText('30,000')).toBeInTheDocument();
+      expect(within(overall).getByText('170,000')).toBeInTheDocument();
     });
     expect(screen.getByRole('link', { name: '영속 카드 상세 보기' })).toBeInTheDocument();
     expect(document.querySelector('main input, main textarea, main select')).toBeNull();

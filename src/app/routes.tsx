@@ -2,6 +2,7 @@ import { Link, Route, Routes } from 'react-router-dom';
 import { CardDetailScreen } from '../screens/CardDetailScreen';
 import { CardFormScreen } from '../screens/CardFormScreen';
 import { MainScreen } from '../screens/MainScreen';
+import { RecurringScreen } from '../screens/RecurringScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 
 function NotFoundScreen() {
@@ -25,6 +26,7 @@ export function AppRoutes() {
       <Route path="/cards/new" element={<CardFormScreen mode="create" />} />
       <Route path="/cards/:cardId" element={<CardDetailScreen />} />
       <Route path="/cards/:cardId/edit" element={<CardFormScreen mode="edit" />} />
+      <Route path="/recurring" element={<RecurringScreen />} />
       <Route path="/settings" element={<SettingsScreen />} />
       <Route path="*" element={<NotFoundScreen />} />
     </Routes>

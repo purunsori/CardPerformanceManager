@@ -136,7 +136,13 @@ export async function startNextMonth(
 export async function cancelActiveMonth(database: AppDatabase = db): Promise<string> {
   return database.transaction(
     'rw',
-    [database.months, database.monthlyCards, database.entries, database.meta],
+    [
+      database.months,
+      database.monthlyCards,
+      database.entries,
+      database.recurringCompletions,
+      database.meta,
+    ],
     async () => {
       const active = await readActiveMonth(database);
       if (!active) {
@@ -158,10 +164,14 @@ export async function cancelActiveMonth(database: AppDatabase = db): Promise<str
       }
 
       const entryCount = await database.entries.where('month').equals(active).count();
-      if (entryCount > 0) {
+      const completionCount = await database.recurringCompletions
+        .where('month')
+        .equals(active)
+        .count();
+      if (entryCount > 0 || completionCount > 0) {
         throw new AppError(
           'MONTH_HAS_ENTRIES',
-          '사용 내역이 있는 달은 취소할 수 없습니다. 사용 내역을 먼저 삭제해 주세요.',
+          '사용 내역이나 정기 결제 완료 이력이 있는 달은 취소할 수 없습니다. 먼저 연결된 내역을 삭제해 주세요.',
         );
       }
 

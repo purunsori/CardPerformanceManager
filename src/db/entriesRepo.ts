@@ -101,7 +101,10 @@ export async function addEntry(
   });
 }
 
-/** 사용금액 수정 */
+/**
+ * 사용금액 수정.
+ * 정기 결제로 생성된 내역이면 연결된 완료 이력의 실제 결제금액도 같은 트랜잭션에서 갱신한다.
+ */
 export async function updateEntry(
   entryId: string,
   amount: number,
@@ -112,7 +115,7 @@ export async function updateEntry(
   assertAmount(amount);
   const nowIso = now.toISOString();
 
-  return database.transaction('rw', [database.entries], async () => {
+  return database.transaction('rw', [database.entries, database.recurringCompletions], async () => {
     const entry = await database.entries.get(entryId);
     if (!entry) throw new AppError('ENTRY_NOT_FOUND', '내역을 찾을 수 없습니다.');
     assertValidMonth(entry.month);
@@ -128,20 +131,43 @@ export async function updateEntry(
 
     const updated: EntryRecord = { ...entry, amount, updatedAt: nowIso };
     await database.entries.put(updated);
+
+    const completion = await database.recurringCompletions
+      .where('entryId')
+      .equals(entryId)
+      .first();
+    if (completion) {
+      await database.recurringCompletions.put({
+        ...completion,
+        amount,
+        updatedAt: nowIso,
+      });
+    }
     return updated;
   });
 }
 
-/** 사용금액 삭제. 월과 관계없이 해당 월의 내역만 삭제한다. */
+/**
+ * 사용금액 삭제. 월과 관계없이 해당 월의 내역만 삭제한다.
+ * 정기 결제로 생성된 내역이면 해당 월의 완료 상태도 함께 해제한다.
+ */
 export async function deleteEntry(
   entryId: string,
   database: AppDatabase = db,
 ): Promise<void> {
-  await database.transaction('rw', [database.entries], async () => {
+  await database.transaction('rw', [database.entries, database.recurringCompletions], async () => {
     const entry = await database.entries.get(entryId);
     if (!entry) throw new AppError('ENTRY_NOT_FOUND', '내역을 찾을 수 없습니다.');
     assertValidMonth(entry.month);
     await database.entries.delete(entryId);
+
+    const completion = await database.recurringCompletions
+      .where('entryId')
+      .equals(entryId)
+      .first();
+    if (completion) {
+      await database.recurringCompletions.delete([completion.month, completion.itemId]);
+    }
   });
 }
 

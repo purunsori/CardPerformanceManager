@@ -9,6 +9,7 @@ import {
   GearIcon,
   MoonIcon,
   PlusIcon,
+  RepeatIcon,
   SunIcon,
 } from '../components/Icons';
 import { SkipLink } from '../components/SkipLink';
@@ -162,6 +163,17 @@ export function MainScreen() {
                 </p>
               </InfoBanner>
             ) : null}
+
+            <Link
+              to={month ? `/recurring?month=${month}` : '/recurring'}
+              className="btn-secondary w-full justify-between"
+            >
+              <span className="flex items-center gap-2">
+                <RepeatIcon />
+                정기 결제 항목
+              </span>
+              <ChevronRightIcon className="h-4 w-4" />
+            </Link>
 
             <SummaryPanel totals={data.summary.overall} />
 

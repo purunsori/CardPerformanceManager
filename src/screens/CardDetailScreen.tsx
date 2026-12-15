@@ -213,6 +213,16 @@ export function CardDetailScreen() {
                     <li key={entry.id} className="flex items-center justify-between gap-2 py-2">
                       <div className="min-w-0">
                         <p className="tabular font-semibold">{formatWon(entry.amount)}</p>
+                        {entry.source === 'recurring' ? (
+                          <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs">
+                            <span className="badge bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
+                              정기 결제
+                            </span>
+                            <span className="break-words font-semibold text-slate-700 dark:text-slate-200">
+                              {entry.label ?? '정기 결제 항목'}
+                            </span>
+                          </p>
+                        ) : null}
                         <p className="hint">
                           {formatSeoulDateTime(entry.createdAt)}
                           {entry.updatedAt !== entry.createdAt ? ' · 수정됨' : ''}
@@ -254,7 +264,11 @@ export function CardDetailScreen() {
         title="사용 내역 삭제"
         description={
           pendingDelete
-            ? `${formatWon(pendingDelete.amount)} 내역을 삭제할까요?\n삭제하면 누적 금액에서 차감됩니다.`
+            ? `${formatWon(pendingDelete.amount)} 내역을 삭제할까요?\n삭제하면 누적 금액에서 차감됩니다.${
+                pendingDelete.source === 'recurring'
+                  ? '\n정기 결제 완료 상태도 함께 해제됩니다.'
+                  : ''
+              }`
             : ''
         }
         confirmLabel="삭제"

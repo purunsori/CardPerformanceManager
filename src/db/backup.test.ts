@@ -1,3 +1,4 @@
+import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, seoulMonthKey } from '../domain/month';
 import type { BackupFile } from '../domain/types';
@@ -13,6 +14,12 @@ import { AppDatabase } from './db';
 import { addEntry } from './entriesRepo';
 import { readActiveMonth, writeActiveMonth } from './metaRepo';
 import { ensureMonth, listMonthlyCards } from './monthsRepo';
+import {
+  completeRecurringItem,
+  createRecurringItem,
+  listMonthCompletions,
+  listRecurringItems,
+} from './recurringRepo';
 
 const current = seoulMonthKey();
 const previous = addMonths(current, -1);
@@ -33,6 +40,11 @@ async function normalize(database: AppDatabase) {
     months: sortBy(backup.data.months, (month) => month.month),
     monthlyCards: sortBy(backup.data.monthlyCards, (item) => `${item.month}/${item.cardId}`),
     entries: sortBy(backup.data.entries, (entry) => entry.id),
+    recurringItems: sortBy(backup.data.recurringItems, (item) => item.id),
+    recurringCompletions: sortBy(
+      backup.data.recurringCompletions,
+      (item) => `${item.month}/${item.itemId}`,
+    ),
   };
 }
 
@@ -82,19 +94,46 @@ afterEach(async () => {
   await targetDb.delete();
 });
 
+it('IndexedDB v1을 v2로 올려도 기존 카드, 월, 사용 내역, 설정이 보존된다', async () => {
+  await seed(sourceDb);
+  const { data } = await createBackup(sourceDb, now);
+  const legacy = new Dexie(targetDb.name);
+  legacy.version(1).stores({
+    cards: 'id, sortOrder, archivedAt',
+    months: 'month, createdAt',
+    monthlyCards: '[month+cardId], month, cardId, sortOrder',
+    entries: 'id, month, [month+cardId], cardId, createdAt',
+    meta: 'key',
+  });
+  try {
+    await legacy.open();
+    await legacy.table('cards').bulkAdd(data.cards);
+    await legacy.table('months').bulkAdd(data.months);
+    await legacy.table('monthlyCards').bulkAdd(data.monthlyCards);
+    await legacy.table('entries').bulkAdd(data.entries);
+    await legacy.table('meta').bulkAdd(data.meta);
+  } finally {
+    legacy.close();
+  }
+
+  expect((await createBackup(targetDb, now)).data).toEqual(data);
+});
+
 describe('백업 생성/직렬화', () => {
   it('모든 데이터를 백업 파일 형식으로 만든다', async () => {
     await seed(sourceDb);
     const backup = await createBackup(sourceDb, now);
 
     expect(backup.app).toBe('CardPerformanceManager');
-    expect(backup.version).toBe(1);
+    expect(backup.version).toBe(2);
     expect(backup.exportedAt).toBe(nowIso);
     expect(backup.data.cards).toHaveLength(2);
     expect(backup.data.months.map((month) => month.month)).toEqual([previous, current]);
     // 두 월 모두 활성 카드 2개의 스냅샷을 가진다.
     expect(backup.data.monthlyCards).toHaveLength(4);
     expect(backup.data.entries).toHaveLength(3);
+    expect(backup.data.recurringItems).toEqual([]);
+    expect(backup.data.recurringCompletions).toEqual([]);
 
     const parsed = JSON.parse(serializeBackup(backup)) as BackupFile;
     expect(parsed).toEqual(backup);
@@ -144,6 +183,56 @@ describe('백업 왕복 복원', () => {
     ]);
     expect(await targetDb.cards.get(extra.id)).toBeUndefined();
     expect(await normalize(targetDb)).toEqual(await normalize(sourceDb));
+  });
+
+  it('정기 결제 항목과 월별 완료 이력을 백업하고 복원한다', async () => {
+    const { cardAId } = await seed(sourceDb);
+    const item = await createRecurringItem(
+      { cardId: cardAId, name: '택시비', amount: 80_000 },
+      { now },
+      sourceDb,
+    );
+    await completeRecurringItem(
+      { month: current, itemId: item.id, amount: 75_000 },
+      { now },
+      sourceDb,
+    );
+
+    const backup = await createBackup(sourceDb, now);
+    expect(backup.version).toBe(2);
+    expect(backup.data.recurringItems).toHaveLength(1);
+    expect(backup.data.recurringCompletions).toHaveLength(1);
+    expect(validateBackup(clone(backup)).ok).toBe(true);
+
+    const summary = await restoreBackup(clone(backup), targetDb, now);
+    expect(summary).toMatchObject({ recurringItems: 1, recurringCompletions: 1 });
+    expect(await listRecurringItems(targetDb)).toEqual(await listRecurringItems(sourceDb));
+    expect(await listMonthCompletions(current, targetDb)).toEqual(
+      await listMonthCompletions(current, sourceDb),
+    );
+    expect(await normalize(targetDb)).toEqual(await normalize(sourceDb));
+  });
+
+  it('구버전(v1) 백업은 정기 결제 데이터가 없는 백업으로 복원한다', async () => {
+    await seed(sourceDb);
+    const legacy = clone(await createBackup(sourceDb, now));
+    const legacyData = legacy.data as Partial<BackupFile['data']>;
+    delete legacyData.recurringItems;
+    delete legacyData.recurringCompletions;
+    legacy.version = 1;
+
+    const validated = validateBackup(legacy);
+    expect(validated.ok).toBe(true);
+    if (validated.ok) {
+      expect(validated.value.version).toBe(2);
+      expect(validated.value.data.recurringItems).toEqual([]);
+      expect(validated.value.data.recurringCompletions).toEqual([]);
+    }
+
+    const summary = await restoreBackup(legacy, targetDb, now);
+    expect(summary).toMatchObject({ entries: 3, recurringItems: 0, recurringCompletions: 0 });
+    expect(await normalize(targetDb)).toEqual(await normalize(sourceDb));
+    expect(await listRecurringItems(targetDb)).toEqual([]);
   });
 
   it('백업에 활성 월 정보가 없으면 가장 최근 월을 활성 월로 정한다', async () => {
@@ -219,7 +308,7 @@ describe('백업 검증', () => {
   it('앱 이름과 버전을 검사한다', async () => {
     const backup = await validBackup();
     expect(validateBackup({ ...backup, app: 'OtherApp' }).ok).toBe(false);
-    expect(validateBackup({ ...backup, version: 2 }).ok).toBe(false);
+    expect(validateBackup({ ...backup, version: 99 }).ok).toBe(false);
     expect(validateBackup({ ...backup, version: '1' }).ok).toBe(false);
   });
 
@@ -227,7 +316,75 @@ describe('백업 검증', () => {
     const backup = await validBackup();
     expect(validateBackup({ ...backup, data: { ...backup.data, cards: undefined } }).ok).toBe(false);
     expect(validateBackup({ ...backup, data: { ...backup.data, months: 'x' } }).ok).toBe(false);
+    expect(
+      validateBackup({ ...backup, data: { ...backup.data, recurringItems: undefined } }).ok,
+    ).toBe(false);
+    expect(
+      validateBackup({ ...backup, data: { ...backup.data, recurringCompletions: 'x' } }).ok,
+    ).toBe(false);
     expect(validateBackup({ ...backup, data: null }).ok).toBe(false);
+  });
+
+  it('정기 결제 항목/완료 이력의 참조와 연결이 잘못되면 거부한다', async () => {
+    await seed(sourceDb);
+    const cardA = (await sourceDb.cards.toArray()).find((card) => card.name === '필수 카드');
+    if (!cardA) throw new Error('카드 시드 실패');
+    const item = await createRecurringItem(
+      { cardId: cardA.id, name: '택시비', amount: 80_000 },
+      { now },
+      sourceDb,
+    );
+    await completeRecurringItem(
+      { month: current, itemId: item.id, amount: 75_000 },
+      { now },
+      sourceDb,
+    );
+    const backup = clone(await createBackup(sourceDb, now));
+    expect(validateBackup(backup).ok).toBe(true);
+
+    const badItemCard = clone(backup);
+    badItemCard.data.recurringItems[0]!.cardId = 'missing-card';
+    expect(validateBackup(badItemCard).ok).toBe(false);
+
+    const badItemAmount = clone(backup);
+    (badItemAmount.data.recurringItems[0] as { amount: unknown }).amount = 0;
+    expect(validateBackup(badItemAmount).ok).toBe(false);
+
+    const dupItem = clone(backup);
+    dupItem.data.recurringItems.push({ ...dupItem.data.recurringItems[0]! });
+    expect(validateBackup(dupItem).ok).toBe(false);
+
+    const missingEntry = clone(backup);
+    missingEntry.data.entries = missingEntry.data.entries.filter(
+      (entry) => entry.id !== missingEntry.data.recurringCompletions[0]!.entryId,
+    );
+    expect(validateBackup(missingEntry).ok).toBe(false);
+
+    const missingCompletion = clone(backup);
+    missingCompletion.data.recurringCompletions = [];
+    expect(validateBackup(missingCompletion).ok).toBe(false);
+
+    const amountMismatch = clone(backup);
+    amountMismatch.data.recurringCompletions[0]!.amount = 70_000;
+    expect(validateBackup(amountMismatch).ok).toBe(false);
+
+    const monthMismatch = clone(backup);
+    monthMismatch.data.recurringCompletions[0]!.month = previous;
+    expect(validateBackup(monthMismatch).ok).toBe(false);
+
+    const nameMismatch = clone(backup);
+    nameMismatch.data.recurringCompletions[0]!.itemName = '다른 항목명';
+    expect(validateBackup(nameMismatch).ok).toBe(false);
+
+    const badEntrySource = clone(backup);
+    badEntrySource.data.entries[0]!.source = 'other' as 'manual';
+    expect(validateBackup(badEntrySource).ok).toBe(false);
+
+    // 항목이 삭제된 뒤에도 완료 이력과 사용 내역은 보존되므로 itemId 불일치는 허용하지 않지만
+    // 항목 목록에 없는 itemId 자체는 유효한 백업이다.
+    const deletedItemHistory = clone(backup);
+    deletedItemHistory.data.recurringItems = [];
+    expect(validateBackup(deletedItemHistory).ok).toBe(true);
   });
 
   it('잘못된 금액(0, 음수, 소수, 상한 초과, 문자열)을 거부한다', async () => {

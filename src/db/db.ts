@@ -5,6 +5,8 @@ import type {
   MetaRecord,
   MonthRecord,
   MonthlyCardRecord,
+  RecurringCompletionRecord,
+  RecurringItemRecord,
 } from '../domain/types';
 
 export const DB_NAME = 'card-performance-manager';
@@ -20,6 +22,8 @@ export class AppDatabase extends Dexie {
   monthlyCards!: Table<MonthlyCardRecord, [string, string]>;
   entries!: Table<EntryRecord, string>;
   meta!: Table<MetaRecord, string>;
+  recurringItems!: Table<RecurringItemRecord, string>;
+  recurringCompletions!: Table<RecurringCompletionRecord, [string, string]>;
 
   constructor(name: string = DB_NAME) {
     super(name);
@@ -29,6 +33,16 @@ export class AppDatabase extends Dexie {
       monthlyCards: '[month+cardId], month, cardId, sortOrder',
       entries: 'id, month, [month+cardId], cardId, createdAt',
       meta: 'key',
+    });
+    // v2: 정기 결제 항목과 월별 완료 이력 테이블 추가. 기존 데이터는 그대로 보존된다.
+    this.version(2).stores({
+      cards: 'id, sortOrder, archivedAt',
+      months: 'month, createdAt',
+      monthlyCards: '[month+cardId], month, cardId, sortOrder',
+      entries: 'id, month, [month+cardId], cardId, createdAt, recurringItemId',
+      meta: 'key',
+      recurringItems: 'id, cardId, sortOrder, createdAt',
+      recurringCompletions: '[month+itemId], month, itemId, entryId, cardId',
     });
   }
 }

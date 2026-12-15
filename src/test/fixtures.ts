@@ -8,7 +8,15 @@ import type { CardRecord, Category } from '../domain/types';
 export async function resetAppDatabase(): Promise<void> {
   await db.transaction(
     'rw',
-    [db.cards, db.months, db.monthlyCards, db.entries, db.meta],
+    [
+      db.cards,
+      db.months,
+      db.monthlyCards,
+      db.entries,
+      db.meta,
+      db.recurringItems,
+      db.recurringCompletions,
+    ],
     async () => {
       await Promise.all([
         db.cards.clear(),
@@ -16,6 +24,8 @@ export async function resetAppDatabase(): Promise<void> {
         db.monthlyCards.clear(),
         db.entries.clear(),
         db.meta.clear(),
+        db.recurringItems.clear(),
+        db.recurringCompletions.clear(),
       ]);
     },
   );

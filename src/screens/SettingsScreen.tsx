@@ -209,10 +209,16 @@ export function SettingsScreen() {
       setStatus({ tone: 'warning', text: result.warnings.join(' ') });
     }
 
-    const { cards: backupCards, months: backupMonths, entries: backupEntries } = result.value.data;
+    const {
+      cards: backupCards,
+      months: backupMonths,
+      entries: backupEntries,
+      recurringItems: backupRecurringItems,
+      recurringCompletions: backupRecurringCompletions,
+    } = result.value.data;
     setPendingRestore({
       raw: parsed,
-      summary: `카드 ${backupCards.length}개, 월 ${backupMonths.length}개, 사용 내역 ${backupEntries.length}건`,
+      summary: `카드 ${backupCards.length}개, 월 ${backupMonths.length}개, 사용 내역 ${backupEntries.length}건, 정기 결제 항목 ${backupRecurringItems.length}개, 정기 결제 완료 ${backupRecurringCompletions.length}건`,
     });
   };
 
@@ -228,7 +234,7 @@ export function SettingsScreen() {
       setRestoreErrors([]);
       setStatus({
         tone: 'success',
-        text: `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건`,
+        text: `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건, 정기 결제 항목 ${summary.recurringItems}개, 정기 결제 완료 ${summary.recurringCompletions}건`,
       });
     } catch (error) {
       setPendingRestore(null);

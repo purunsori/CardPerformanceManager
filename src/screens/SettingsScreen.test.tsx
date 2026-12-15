@@ -190,9 +190,17 @@ describe('설정 화면', () => {
       [
         JSON.stringify({
           app: 'CardPerformanceManager',
-          version: 2,
+          version: 99,
           exportedAt: new Date().toISOString(),
-          data: { cards: [], months: [], monthlyCards: [], entries: [], meta: [] },
+          data: {
+            cards: [],
+            months: [],
+            monthlyCards: [],
+            entries: [],
+            recurringItems: [],
+            recurringCompletions: [],
+            meta: [],
+          },
         }),
       ],
       'invalid.json',

@@ -50,7 +50,45 @@ export interface EntryRecord {
   cardId: string;
   /** 사용금액(원), 양의 정수 */
   amount: number;
+  /** 정기 결제 완료로 생성된 내역 구분. 일반 입력은 생략한다. */
+  source?: 'manual' | 'recurring';
+  /** 정기 결제 항목 id (연결된 경우) */
+  recurringItemId?: string;
+  /** 정기 결제 항목명 스냅샷 (사용내역 표시용) */
+  label?: string;
   createdAt: string;
+  updatedAt: string;
+}
+
+/** 정기 결제 항목. 특정 월에 종속되지 않는 공통 데이터. */
+export interface RecurringItemRecord {
+  id: string;
+  /** 결제 대상 카드 id */
+  cardId: string;
+  /** 결제 항목명 */
+  name: string;
+  /** 예정 결제금액(원), 양의 정수 */
+  amount: number;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 월별 정기 결제 완료 이력. 완료 당시 카드/항목명/금액 스냅샷을 보존한다. */
+export interface RecurringCompletionRecord {
+  /** YYYY-MM */
+  month: string;
+  itemId: string;
+  cardId: string;
+  cardName: string;
+  itemName: string;
+  /** 완료 당시 예정 금액 */
+  plannedAmount: number;
+  /** 실제 결제금액(사용내역과 동일) */
+  amount: number;
+  /** 연결된 사용내역 id */
+  entryId: string;
+  completedAt: string;
   updatedAt: string;
 }
 
@@ -64,6 +102,8 @@ export interface BackupPayload {
   months: MonthRecord[];
   monthlyCards: MonthlyCardRecord[];
   entries: EntryRecord[];
+  recurringItems: RecurringItemRecord[];
+  recurringCompletions: RecurringCompletionRecord[];
   meta: MetaRecord[];
 }
 

@@ -169,6 +169,72 @@ test('새 달 시작·취소와 이전 달 편집, 월 이동이 동작한다', 
   await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('0원');
 });
 
+test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 실적에 반영된다', async ({ page }) => {
+  await createCard(page, '정기 카드', '100000');
+
+  await page.goto('./');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
+  await expect(page.locator('main input, main textarea, main select')).toHaveCount(0);
+
+  await page.getByRole('link', { name: '정기 결제 항목' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '정기 결제 항목' })).toBeVisible();
+  await expect(page.getByText('등록된 정기 결제 항목이 없습니다')).toBeVisible();
+
+  await page.getByRole('button', { name: '항목 추가' }).click();
+  const addDialog = page.getByRole('dialog', { name: '정기 결제 항목 추가' });
+  await addDialog.getByLabel('결제 카드').selectOption({ label: '정기 카드' });
+  await addDialog.getByLabel('결제 항목명').fill('택시비');
+  await addDialog.getByLabel('예정 결제금액').fill('80000');
+  await addDialog.getByRole('button', { name: '추가' }).click();
+  await expect(page.getByText('정기 결제 항목을 추가했습니다.')).toBeVisible();
+  await expect(page.getByText('택시비')).toBeVisible();
+
+  // 완료 확인 모달에서 대상 월/카드/금액을 확인하고 실제 금액으로 수정한다.
+  await page.getByRole('button', { name: '택시비 완료' }).click();
+  const completeDialog = page.getByRole('dialog', { name: '정기 결제 완료 처리' });
+  await expect(completeDialog).toContainText(seoulMonthLabel());
+  await expect(completeDialog).toContainText('정기 카드');
+  await expect(completeDialog).toContainText('택시비');
+  await expect(completeDialog).toContainText('80,000원');
+  await completeDialog.getByLabel('실제 결제금액').fill('75000');
+  await completeDialog.getByRole('button', { name: '완료 처리' }).click();
+  await expect(
+    page.getByText(`${seoulMonthLabel()} 택시비 75,000원 완료 처리했습니다.`),
+  ).toBeVisible();
+
+  const recurringSummary = page.getByRole('region', { name: '정기 결제 요약' });
+  await expect(recurringSummary).toContainText('80,000원');
+  await expect(recurringSummary).toContainText('75,000원');
+  await expect(recurringSummary).toContainText('1개');
+  await expect(page.getByText('예정 금액 80,000원 · 실제 결제금액 기준')).toBeVisible();
+
+  // 새로고침 후에도 항목과 월별 완료 상태가 유지된다.
+  await page.reload();
+  await expect(page.getByText('예정 금액 80,000원 · 실제 결제금액 기준')).toBeVisible();
+  await expect(page.getByRole('button', { name: '택시비 완료 취소' })).toBeVisible();
+
+  // 메인 집계와 카드 상세 사용 내역에 반영된다.
+  await page.goto('./');
+  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('75,000원');
+  await page.getByRole('link', { name: '정기 카드 상세 보기' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '정기 카드' })).toBeVisible();
+  const entries = page.getByRole('region', { name: '사용 내역' });
+  await expect(entries).toContainText('정기 결제');
+  await expect(entries).toContainText('택시비');
+  await expect(entries).toContainText('75,000원');
+  await expect(page.getByRole('region', { name: '카드 실적 요약' })).toContainText('75,000원');
+
+  // 완료를 취소하면 연결된 사용 내역이 삭제되고 미완료 상태로 돌아간다.
+  await page.goto('./#/recurring');
+  await expect(page.getByRole('button', { name: '택시비 완료 취소' })).toBeVisible();
+  await page.getByRole('button', { name: '택시비 완료 취소' }).click();
+  const cancelDialog = page.getByRole('dialog', { name: '정기 결제 완료를 취소할까요?' });
+  await cancelDialog.getByRole('button', { name: '완료 취소' }).click();
+  await expect(page.getByText('완료 처리를 취소하고 연결된 사용 내역을 삭제했습니다.')).toBeVisible();
+  await expect(page.getByRole('button', { name: '택시비 완료' })).toBeEnabled();
+  await expect(page.getByText('미완료')).toBeVisible();
+});
+
 test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async ({ page }) => {
   await createCard(page, '백업 카드', '50000');
 
@@ -188,7 +254,7 @@ test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async (
     data: { cards: { name: string }[] };
   };
   expect(backup.app).toBe('CardPerformanceManager');
-  expect(backup.version).toBe(1);
+  expect(backup.version).toBe(2);
   expect(backup.data.cards.map((card) => card.name)).toEqual(['백업 카드']);
 
   // 카드를 하나 더 만든 뒤 백업으로 되돌린다.

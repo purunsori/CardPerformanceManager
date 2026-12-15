@@ -1,6 +1,6 @@
 import { AppError } from '../domain/errors';
 import { MAX_AMOUNT, formatNumber } from '../domain/money';
-import { compareMonths, isValidMonthKey, seoulMonthKey } from '../domain/month';
+import { isValidMonthKey } from '../domain/month';
 import type { EntryRecord } from '../domain/types';
 import { db, type AppDatabase } from './db';
 import { createId } from './ids';
@@ -9,12 +9,9 @@ export interface EntryOptions {
   now?: Date;
 }
 
-function assertEditableMonth(month: string, now: Date): void {
+function assertValidMonth(month: string): void {
   if (!isValidMonthKey(month)) {
     throw new AppError('INVALID_MONTH', '월 형식이 올바르지 않습니다.');
-  }
-  if (compareMonths(month, seoulMonthKey(now)) < 0) {
-    throw new AppError('READ_ONLY_MONTH', '지난 달 기록은 조회만 가능합니다.');
   }
 }
 
@@ -74,7 +71,7 @@ export async function addEntry(
   database: AppDatabase = db,
 ): Promise<EntryRecord> {
   const now = options.now ?? new Date();
-  assertEditableMonth(input.month, now);
+  assertValidMonth(input.month);
   assertAmount(input.amount);
   const nowIso = now.toISOString();
 
@@ -118,7 +115,7 @@ export async function updateEntry(
   return database.transaction('rw', [database.entries], async () => {
     const entry = await database.entries.get(entryId);
     if (!entry) throw new AppError('ENTRY_NOT_FOUND', '내역을 찾을 수 없습니다.');
-    assertEditableMonth(entry.month, now);
+    assertValidMonth(entry.month);
 
     const siblings = await database.entries
       .where('[month+cardId]')
@@ -135,17 +132,20 @@ export async function updateEntry(
   });
 }
 
-/** 사용금액 삭제 */
+/** 사용금액 삭제. 월과 관계없이 해당 월의 내역만 삭제한다. */
 export async function deleteEntry(
   entryId: string,
-  options: EntryOptions = {},
   database: AppDatabase = db,
 ): Promise<void> {
-  const now = options.now ?? new Date();
   await database.transaction('rw', [database.entries], async () => {
     const entry = await database.entries.get(entryId);
     if (!entry) throw new AppError('ENTRY_NOT_FOUND', '내역을 찾을 수 없습니다.');
-    assertEditableMonth(entry.month, now);
+    assertValidMonth(entry.month);
     await database.entries.delete(entryId);
   });
+}
+
+/** 특정 월의 사용 내역 건수. 월 생성 취소 가능 여부 판단에 사용한다. */
+export function countMonthEntries(month: string, database: AppDatabase = db): Promise<number> {
+  return database.entries.where('month').equals(month).count();
 }

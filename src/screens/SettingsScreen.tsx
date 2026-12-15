@@ -19,7 +19,13 @@ import {
   serializeBackup,
   validateBackup,
 } from '../db/backup';
-import { listMonths, startNextMonth, syncActiveMonth } from '../db/monthsRepo';
+import { countMonthEntries } from '../db/entriesRepo';
+import {
+  cancelActiveMonth,
+  listMonths,
+  startNextMonth,
+  syncActiveMonth,
+} from '../db/monthsRepo';
 import { toErrorMessage } from '../domain/errors';
 import { formatWon } from '../domain/money';
 import {
@@ -63,6 +69,8 @@ export function SettingsScreen() {
   const [status, setStatus] = useState<{ tone: 'success' | 'error' | 'warning'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmNextMonth, setConfirmNextMonth] = useState<string | null>(null);
+  const [confirmCancelMonth, setConfirmCancelMonth] = useState(false);
+  const [activeEntryCount, setActiveEntryCount] = useState(0);
   const [pendingRestore, setPendingRestore] = useState<{ raw: unknown; summary: string } | null>(null);
   const [restoreErrors, setRestoreErrors] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -72,10 +80,15 @@ export function SettingsScreen() {
     let cancelled = false;
     void (async () => {
       try {
-        const [monthList, cardList] = await Promise.all([listMonths(), listActiveCards()]);
+        const [monthList, cardList, entryCount] = await Promise.all([
+          listMonths(),
+          listActiveCards(),
+          activeMonth ? countMonthEntries(activeMonth) : Promise.resolve(0),
+        ]);
         if (cancelled) return;
         setMonths(monthList);
         setCards(cardList);
+        setActiveEntryCount(entryCount);
         setLoadError(null);
       } catch (error) {
         if (!cancelled) setLoadError(toErrorMessage(error));
@@ -84,10 +97,31 @@ export function SettingsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [ready, refreshToken]);
+  }, [ready, refreshToken, activeMonth]);
 
   const nextMonth = activeMonth ? addMonths(activeMonth, 1) : seoulMonthKey();
   const nextIsFuture = compareMonths(nextMonth, seoulMonthKey()) > 0;
+
+  // 실수로 시작한 새 달은 '직접 시작한 가장 최근 월'이고 사용 내역이 없을 때만 취소할 수 있다.
+  const activeRecord = activeMonth
+    ? months.find((month) => month.month === activeMonth)
+    : undefined;
+  const latestMonth = months.length > 0 ? months[months.length - 1]?.month : undefined;
+  const previousOfActive = activeMonth
+    ? [...months].reverse().find((month) => compareMonths(month.month, activeMonth) < 0)?.month
+    : undefined;
+  const canCancelManualMonth =
+    Boolean(activeMonth && previousOfActive) &&
+    activeRecord?.source === 'manual' &&
+    activeMonth === latestMonth &&
+    activeEntryCount === 0;
+  const cancelBlockedReason =
+    activeRecord?.source === 'manual' &&
+    activeMonth === latestMonth &&
+    previousOfActive &&
+    activeEntryCount > 0
+      ? '사용 내역이 있는 달은 취소할 수 없습니다. 사용 내역을 먼저 삭제해 주세요.'
+      : null;
 
   const handleStartNextMonth = async () => {
     setBusy(true);
@@ -99,6 +133,26 @@ export function SettingsScreen() {
       setStatus({ tone: 'success', text: `${monthLabel(created)}을 시작했습니다.` });
     } catch (error) {
       setConfirmNextMonth(null);
+      setStatus({ tone: 'error', text: toErrorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelMonth = async () => {
+    const target = activeMonth;
+    setBusy(true);
+    setStatus(null);
+    try {
+      const previous = await cancelActiveMonth();
+      switchActiveMonth(previous);
+      setConfirmCancelMonth(false);
+      setStatus({
+        tone: 'success',
+        text: `${target ? monthLabel(target) : '새 달'} 시작을 취소하고 ${monthLabel(previous)}으로 돌아왔습니다.`,
+      });
+    } catch (error) {
+      setConfirmCancelMonth(false);
       setStatus({ tone: 'error', text: toErrorMessage(error) });
     } finally {
       setBusy(false);
@@ -220,7 +274,8 @@ export function SettingsScreen() {
             </strong>
           </p>
           <p className="hint mt-1">
-            한국 시간 기준으로 매월 1일에 자동으로 새 달이 시작됩니다. 이전 달 기록은 그대로 보존됩니다.
+            한국 시간 기준으로 매월 1일에 자동으로 새 달이 시작됩니다. 이전 달 기록은 그대로 보존되며,
+            어느 달이든 사용금액을 등록·수정·삭제할 수 있습니다.
           </p>
           <button
             type="button"
@@ -230,8 +285,25 @@ export function SettingsScreen() {
           >
             새 달 시작 ({monthLabel(nextMonth)})
           </button>
+          {canCancelManualMonth && activeMonth && previousOfActive ? (
+            <>
+              <button
+                type="button"
+                className="btn-secondary mt-2 w-full"
+                onClick={() => setConfirmCancelMonth(true)}
+                disabled={busy}
+              >
+                새 달 시작 취소 ({monthLabel(activeMonth)})
+              </button>
+              <p className="hint mt-1">
+                실수로 시작한 달만 취소할 수 있습니다. 이 달에 입력한 사용 내역이 없으면 취소 후{' '}
+                {monthLabel(previousOfActive)}으로 돌아갑니다.
+              </p>
+            </>
+          ) : null}
+          {cancelBlockedReason ? <p className="hint mt-1">{cancelBlockedReason}</p> : null}
 
-          <h3 className="mt-4 text-xs font-bold text-slate-500 dark:text-slate-400">월 조회</h3>
+          <h3 className="mt-4 text-xs font-bold text-slate-500 dark:text-slate-400">월 목록</h3>
           {months.length === 0 ? (
             <p className="hint mt-1">아직 생성된 월이 없습니다.</p>
           ) : (
@@ -244,8 +316,8 @@ export function SettingsScreen() {
                       {month.month === activeMonth
                         ? '현재 작업 월'
                         : isPastMonth(month.month)
-                          ? '지난 달 · 읽기 전용'
-                          : '조회 가능'}
+                          ? '지난 달 · 기록 수정 가능'
+                          : '기록 수정 가능'}
                     </p>
                   </div>
                   <Link
@@ -382,7 +454,7 @@ export function SettingsScreen() {
             <li>사용금액은 카드사 실적 인정금액 기준으로 입력해 주세요.</li>
             <li>실적에서 제외되는 결제는 입력하지 않습니다.</li>
             <li>결제 취소는 해당 내역을 수정하거나 삭제해 반영합니다.</li>
-            <li>지난 달 기록은 조회 전용이며 수정할 수 없습니다.</li>
+            <li>지난 달 기록도 수정할 수 있으며, 변경 내용은 해당 월에만 반영됩니다.</li>
           </ul>
           <p className="hint mt-3">카드 실적 관리 · 버전 1.0.0</p>
         </section>
@@ -393,7 +465,7 @@ export function SettingsScreen() {
         title="새 달을 시작할까요?"
         description={
           confirmNextMonth
-            ? `${monthLabel(confirmNextMonth)}을 새로 시작합니다.\n현재 카드 설정이 복사되고, 기존 월 기록과 사용 내역은 그대로 보존됩니다.${
+            ? `새로 시작할 대상 월: ${monthLabel(confirmNextMonth)} (${confirmNextMonth})\n${monthLabel(confirmNextMonth)}을 새로 시작합니다.\n현재 카드 설정이 복사되고 새 달의 누적 금액은 0원이 됩니다.\n기존 월 기록과 사용 내역은 그대로 보존됩니다.${
                 nextIsFuture ? '\n아직 도래하지 않은 미래 월입니다.' : ''
               }`
             : ''
@@ -402,6 +474,21 @@ export function SettingsScreen() {
         busy={busy}
         onConfirm={() => void handleStartNextMonth()}
         onCancel={() => setConfirmNextMonth(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmCancelMonth}
+        title="새 달 시작을 취소할까요?"
+        description={
+          activeMonth && previousOfActive
+            ? `${monthLabel(activeMonth)} 기록을 삭제하고 ${monthLabel(previousOfActive)}으로 돌아갑니다.\n${monthLabel(previousOfActive)} 이전 달의 기록과 사용 내역은 그대로 유지됩니다.`
+            : ''
+        }
+        confirmLabel="취소하기"
+        tone="danger"
+        busy={busy}
+        onConfirm={() => void handleCancelMonth()}
+        onCancel={() => setConfirmCancelMonth(false)}
       />
 
       <ConfirmDialog

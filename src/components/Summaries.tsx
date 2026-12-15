@@ -1,5 +1,8 @@
 import { formatWon } from '../domain/money';
 import { progressPercent, type Totals } from '../domain/calculations';
+import type { Category } from '../domain/types';
+import { CATEGORY_LABELS } from '../domain/types';
+import { CATEGORY_THEME } from '../lib/categoryTheme';
 import { ProgressBar } from './ProgressBar';
 
 export function SummaryPanel({ totals }: { totals: Totals }) {
@@ -35,12 +38,17 @@ export function SummaryPanel({ totals }: { totals: Totals }) {
   );
 }
 
-export function CategorySummary({ label, totals }: { label: string; totals: Totals }) {
+export function CategorySummary({ category, totals }: { category: Category; totals: Totals }) {
+  const theme = CATEGORY_THEME[category];
+
   return (
-    <section aria-label={`${label} 분류 요약`} className="panel p-3">
+    <section
+      aria-label={`${CATEGORY_LABELS[category]} 분류 요약`}
+      className={`panel p-3 ${theme.summary}`}
+    >
       <div className="flex items-center justify-between gap-1">
-        <h3 className="text-sm font-bold">{label}</h3>
-        <span className="badge bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+        <h3 className={`text-sm font-bold ${theme.label}`}>{CATEGORY_LABELS[category]}</h3>
+        <span className={`badge ${theme.badge}`}>
           완료 {totals.completedCount}/{totals.cardCount}
         </span>
       </div>

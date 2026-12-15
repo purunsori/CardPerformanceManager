@@ -57,6 +57,53 @@ describe('설정 화면', () => {
     expect(isPastMonth(nextMonth)).toBe(false);
   });
 
+  it('실수로 시작한 새 달을 사용 내역이 없으면 취소하고 이전 달로 돌아간다', async () => {
+    await seedMonth({
+      month: current,
+      cards: [{ name: '메인 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 50_000 }],
+    });
+
+    const user = userEvent.setup();
+    renderApp('/settings');
+    await screen.findByRole('heading', { level: 1, name: '설정' });
+
+    await user.click(
+      await screen.findByRole('button', { name: `새 달 시작 (${monthLabel(nextMonth)})` }),
+    );
+    const startDialog = await screen.findByRole('dialog', { name: '새 달을 시작할까요?' });
+    expect(startDialog).toHaveTextContent(monthLabel(nextMonth));
+    expect(startDialog).toHaveTextContent(nextMonth);
+    await user.click(within(startDialog).getByRole('button', { name: '시작' }));
+    expect(await screen.findByText(`${monthLabel(nextMonth)}을 시작했습니다.`)).toBeInTheDocument();
+    expect(await readActiveMonth(db)).toBe(nextMonth);
+
+    const cancelButton = await screen.findByRole('button', {
+      name: `새 달 시작 취소 (${monthLabel(nextMonth)})`,
+    });
+    await user.click(cancelButton);
+    const cancelDialog = await screen.findByRole('dialog', { name: '새 달 시작을 취소할까요?' });
+    expect(cancelDialog).toHaveTextContent(monthLabel(nextMonth));
+    expect(cancelDialog).toHaveTextContent(monthLabel(current));
+    await user.click(within(cancelDialog).getByRole('button', { name: '취소하기' }));
+
+    expect(
+      await screen.findByText(`${monthLabel(nextMonth)} 시작을 취소하고 ${monthLabel(current)}으로 돌아왔습니다.`),
+    ).toBeInTheDocument();
+    await waitFor(async () => {
+      expect(await readActiveMonth(db)).toBe(current);
+    });
+    expect(await db.months.get(nextMonth)).toBeUndefined();
+    expect(await db.monthlyCards.where('month').equals(nextMonth).count()).toBe(0);
+    expect(await db.months.get(current)).toBeDefined();
+    expect(await db.entries.count()).toBe(1);
+    expect(await db.monthlyCards.where('month').equals(current).count()).toBe(1);
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /새 달 시작 취소/ })).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText('현재 작업 월')).toBeInTheDocument();
+  });
+
   it('카드 표시 순서를 위/아래 버튼으로 변경한다', async () => {
     await seedMonth({
       month: current,

@@ -83,7 +83,7 @@ test('카드를 등록하고 상세에서 금액을 입력하면 새로고침 �
   await expect(page.locator('main input, main textarea, main select')).toHaveCount(0);
 });
 
-test('새 달 시작 후 이전 달은 조회 전용으로 남고 기록은 보존된다', async ({ page }) => {
+test('새 달 시작·취소와 이전 달 편집, 월 이동이 동작한다', async ({ page }) => {
   await createCard(page, '월 전환 카드', '100000');
   await page.getByRole('textbox', { name: '사용금액' }).fill('120000');
   await page.getByRole('button', { name: '사용금액 추가' }).click();
@@ -91,27 +91,82 @@ test('새 달 시작 후 이전 달은 조회 전용으로 남고 기록은 보�
 
   await page.goto('./#/settings');
   await expect(page.getByRole('heading', { level: 1, name: '설정' })).toBeVisible();
+
+  // 대상 연/월을 확인한 뒤 새 달을 시작한다.
   await page.getByRole('button', { name: `새 달 시작 (${seoulMonthLabel(1)})` }).click();
   const dialog = page.getByRole('dialog', { name: '새 달을 시작할까요?' });
-  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(seoulMonthLabel(1));
   await dialog.getByRole('button', { name: '시작' }).click();
+  await expect(page.getByText(`${seoulMonthLabel(1)}을 시작했습니다.`)).toBeVisible();
+
+  // 실수로 시작한 새 달을 취소하고 이전 달로 돌아간다.
+  await page.getByRole('button', { name: `새 달 시작 취소 (${seoulMonthLabel(1)})` }).click();
+  const cancelDialog = page.getByRole('dialog', { name: '새 달 시작을 취소할까요?' });
+  await expect(cancelDialog).toContainText(seoulMonthLabel(1));
+  await expect(cancelDialog).toContainText(seoulMonthLabel());
+  await cancelDialog.getByRole('button', { name: '취소하기' }).click();
+  await expect(page.getByText(new RegExp(`${seoulMonthLabel(1)} 시작을 취소`))).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: `새 달 시작 취소 (${seoulMonthLabel(1)})` }),
+  ).toHaveCount(0);
+
+  // 다시 새 달을 시작한다.
+  await page.getByRole('button', { name: `새 달 시작 (${seoulMonthLabel(1)})` }).click();
+  await page
+    .getByRole('dialog', { name: '새 달을 시작할까요?' })
+    .getByRole('button', { name: '시작' })
+    .click();
   await expect(page.getByText(`${seoulMonthLabel(1)}을 시작했습니다.`)).toBeVisible();
 
   await page.goto('./');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel(1));
-  const overall = page.getByRole('region', { name: '전체 실적 요약' });
-  await expect(overall).toContainText('0원');
+  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('0원');
 
-  await page.goto('./#/settings');
-  await page.getByRole('link', { name: `${seoulMonthLabel()} 조회` }).click();
-  await expect(page.getByText(/조회만 가능합니다/)).toBeVisible();
+  // 메인 화면에서 이전 달로 이동하면 보존된 기록이 보인다.
+  await page.getByRole('button', { name: '이전 달' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
   const pastOverall = page.getByRole('region', { name: '전체 실적 요약' });
   await expect(pastOverall).toContainText('120,000원');
+  await expect(page.getByRole('button', { name: '이전 달' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '다음 달' })).toBeEnabled();
 
+  // 이전 달 상세에서도 사용금액 등록·수정·삭제가 가능하다.
   await page.getByRole('link', { name: '월 전환 카드 상세 보기' }).click();
-  await expect(page.getByText('금액 입력과 내역 수정/삭제가 비활성화됩니다.')).toBeVisible();
-  await expect(page.getByRole('button', { name: '사용금액 추가' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: '사용 내역' })).toContainText('120,000원');
+  await expect(page.getByRole('heading', { level: 1, name: '월 전환 카드' })).toBeVisible();
+  await page.getByRole('textbox', { name: '사용금액' }).fill('30000');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('30,000원 추가 완료')).toBeVisible();
+  const pastCardSummary = page.getByRole('region', { name: '카드 실적 요약' });
+  await expect(pastCardSummary).toContainText('150,000원');
+
+  await page.getByRole('button', { name: '30,000원 내역 수정' }).click();
+  const editDialog = page.getByRole('dialog', { name: '사용금액 수정' });
+  await editDialog.getByRole('textbox', { name: '사용금액' }).fill('20000');
+  await editDialog.getByRole('button', { name: '저장' }).click();
+  await expect(page.getByText('사용금액을 20,000원으로 수정했습니다.')).toBeVisible();
+  await expect(pastCardSummary).toContainText('140,000원');
+
+  await page.getByRole('button', { name: '120,000원 내역 삭제' }).click();
+  const deleteDialog = page.getByRole('dialog', { name: '사용 내역 삭제' });
+  await deleteDialog.getByRole('button', { name: '삭제' }).click();
+  await expect(page.getByText('사용 내역을 삭제했습니다.')).toBeVisible();
+  await expect(pastCardSummary).toContainText('20,000원');
+  await expect(pastCardSummary).toContainText('80,000원');
+
+  // 다른 달(새 달)은 그대로 0원이고, 이전 달 집계는 즉시 반영된다.
+  await page.goto('./');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel(1));
+  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('0원');
+  await page.getByRole('button', { name: '이전 달' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
+  const pastOverallAfter = page.getByRole('region', { name: '전체 실적 요약' });
+  await expect(pastOverallAfter).toContainText('20,000원');
+  await expect(pastOverallAfter).toContainText('80,000원');
+
+  // 이번 달 버튼으로 현재 작업 월에 즉시 돌아간다.
+  await page.getByRole('button', { name: '이번 달' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel(1));
+  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('0원');
 });
 
 test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async ({ page }) => {

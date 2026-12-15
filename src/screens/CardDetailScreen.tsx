@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useApp } from '../app/AppContext';
 import { AmountPad } from '../components/AmountPad';
-import { ErrorBanner, InfoBanner } from '../components/Banners';
+import { ErrorBanner } from '../components/Banners';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EntryEditDialog } from '../components/EntryEditDialog';
 import { PencilIcon, TrashIcon } from '../components/Icons';
@@ -13,10 +13,11 @@ import { addEntry, deleteEntry, updateEntry } from '../db/entriesRepo';
 import { progressPercent } from '../domain/calculations';
 import { AppError, toErrorMessage } from '../domain/errors';
 import { formatWon } from '../domain/money';
-import { formatSeoulDateTime, isPastMonth, isValidMonthKey, monthLabel } from '../domain/month';
+import { formatSeoulDateTime, isValidMonthKey, monthLabel } from '../domain/month';
 import type { EntryRecord } from '../domain/types';
 import { CATEGORY_LABELS } from '../domain/types';
 import { useMonthView } from '../hooks/useMonthView';
+import { CATEGORY_THEME } from '../lib/categoryTheme';
 
 /** 개별 카드 상세: 사용금액 입력/수정/삭제와 내역 관리. */
 export function CardDetailScreen() {
@@ -54,7 +55,10 @@ export function CardDetailScreen() {
 
   const card = data?.summary.cards.find((item) => item.cardId === cardId);
   const entries = data ? data.entries.filter((entry) => entry.cardId === cardId) : [];
-  const canEdit = month !== null && month === activeMonth && !isPastMonth(month);
+  // 사용금액은 월과 관계없이 수정할 수 있고, 카드 설정은 현재 작업 월에서만 바꾼다.
+  const canEditEntries = month !== null;
+  const canEditCardSettings = month !== null && month === activeMonth;
+  const theme = card ? CATEGORY_THEME[card.category] : null;
   const monthQuery = month ? `?month=${month}` : '';
 
   const handleAdd = async (amount: number) => {
@@ -95,7 +99,7 @@ export function CardDetailScreen() {
         subtitle={month ? monthLabel(month) : undefined}
         fallbackTo="/"
         action={
-          canEdit && card ? (
+          canEditCardSettings && card ? (
             <Link
               to={`/cards/${cardId}/edit${monthQuery}`}
               className="btn-ghost"
@@ -128,20 +132,9 @@ export function CardDetailScreen() {
 
         {card ? (
           <>
-            {!canEdit ? (
-              <InfoBanner tone="warning">
-                <p className="font-semibold">
-                  {month && isPastMonth(month)
-                    ? '지난 달 기록은 조회만 가능합니다.'
-                    : '현재 작업 중인 월에서만 입력할 수 있습니다.'}
-                </p>
-                <p className="mt-1">금액 입력과 내역 수정/삭제가 비활성화됩니다.</p>
-              </InfoBanner>
-            ) : null}
-
-            <section aria-label="카드 실적 요약" className="panel">
+            <section aria-label="카드 실적 요약" className={`panel ${theme?.card ?? ''}`}>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="badge bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
+                <span className={`badge ${theme?.badge ?? ''}`}>
                   {CATEGORY_LABELS[card.category]}
                 </span>
                 <span className="badge bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -177,13 +170,17 @@ export function CardDetailScreen() {
                 </div>
               </dl>
 
-              <ProgressBar value={card.progress} label={`${card.name} 달성률`} />
+              <ProgressBar
+                value={card.progress}
+                label={`${card.name} 달성률`}
+                barClassName={theme?.progress}
+              />
               {card.excess > 0 ? (
                 <p className="hint mt-2">목표를 {formatWon(card.excess)} 초과했습니다.</p>
               ) : null}
             </section>
 
-            {canEdit ? <AmountPad onAdd={handleAdd} /> : null}
+            {canEditEntries ? <AmountPad onAdd={handleAdd} /> : null}
 
             {feedback ? (
               <p
@@ -221,7 +218,7 @@ export function CardDetailScreen() {
                           {entry.updatedAt !== entry.createdAt ? ' · 수정됨' : ''}
                         </p>
                       </div>
-                      {canEdit ? (
+                      {canEditEntries ? (
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"

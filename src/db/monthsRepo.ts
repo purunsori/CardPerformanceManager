@@ -3,6 +3,7 @@ import {
   addMonths,
   compareMonths,
   isValidMonthKey,
+  maxMonth,
   seoulMonthKey,
 } from '../domain/month';
 import type { MonthRecord, MonthlyCardRecord } from '../domain/types';
@@ -124,6 +125,61 @@ export async function startNextMonth(
   await ensureMonth(next, { source: 'manual', now }, database);
   await writeActiveMonth(next, database);
   return next;
+}
+
+/**
+ * 실수로 시작한 새 달 생성을 취소하고 직전 월로 돌아간다.
+ * - 직접 시작한(manual) 가장 최근 월만 취소할 수 있다.
+ * - 사용 내역이 있는 달은 데이터 보호를 위해 취소하지 않는다.
+ * - 해당 월의 카드 스냅샷과 월 기록만 삭제하며 다른 월은 건드리지 않는다.
+ */
+export async function cancelActiveMonth(database: AppDatabase = db): Promise<string> {
+  return database.transaction(
+    'rw',
+    [database.months, database.monthlyCards, database.entries, database.meta],
+    async () => {
+      const active = await readActiveMonth(database);
+      if (!active) {
+        throw new AppError('NO_ACTIVE_MONTH', '취소할 활성 월이 없습니다.');
+      }
+
+      const record = await database.months.get(active);
+      if (!record) {
+        throw new AppError('MONTH_NOT_FOUND', '활성 월 기록을 찾을 수 없습니다.');
+      }
+      if (record.source !== 'manual') {
+        throw new AppError('NOT_CANCELABLE_MONTH', '직접 시작한 달만 취소할 수 있습니다.');
+      }
+
+      const allMonths = await database.months.toArray();
+      const latest = maxMonth(allMonths.map((month) => month.month));
+      if (latest !== active) {
+        throw new AppError('NOT_LATEST_MONTH', '가장 최근에 시작한 달만 취소할 수 있습니다.');
+      }
+
+      const entryCount = await database.entries.where('month').equals(active).count();
+      if (entryCount > 0) {
+        throw new AppError(
+          'MONTH_HAS_ENTRIES',
+          '사용 내역이 있는 달은 취소할 수 없습니다. 사용 내역을 먼저 삭제해 주세요.',
+        );
+      }
+
+      const previous = maxMonth(
+        allMonths
+          .filter((month) => compareMonths(month.month, active) < 0)
+          .map((month) => month.month),
+      );
+      if (!previous) {
+        throw new AppError('NO_PREVIOUS_MONTH', '돌아갈 이전 달 기록이 없습니다.');
+      }
+
+      await database.monthlyCards.where('month').equals(active).delete();
+      await database.months.delete(active);
+      await writeActiveMonth(previous, database);
+      return previous;
+    },
+  );
 }
 
 /** 이미 존재하는 월로 활성 월을 변경한다. 없는 월은 만들지 않는다. */

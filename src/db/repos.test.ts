@@ -12,6 +12,7 @@ import {
 import { addEntry, deleteEntry, listCardEntries, listMonthEntries, updateEntry } from './entriesRepo';
 import { ACTIVE_MONTH_KEY, readActiveMonth, writeActiveMonth } from './metaRepo';
 import {
+  cancelActiveMonth,
   ensureMonth,
   getMonthlyCard,
   listMonthlyCards,
@@ -262,24 +263,39 @@ describe('사용 내역 CRUD', () => {
     ).rejects.toMatchObject({ code: 'CARD_NOT_IN_MONTH' });
   });
 
-  it('지난 달 내역은 등록/수정/삭제할 수 없다', async () => {
+  it('지난 달 내역도 등록/수정/삭제할 수 있고 다른 월에는 영향을 주지 않는다', async () => {
     await writeActiveMonth(previous, database);
     const card = await createCard(cardInput, { now }, database);
     await ensureMonth(previous, { source: 'manual', now }, database);
     await putRawEntry('past', previous, card.id, 10_000);
     await writeActiveMonth(current, database);
     await ensureMonth(current, { now }, database);
+    const currentEntry = await addEntry(
+      { month: current, cardId: card.id, amount: 5_000 },
+      { now },
+      database,
+    );
 
-    await expect(
-      addEntry({ month: previous, cardId: card.id, amount: 1000 }, { now }, database),
-    ).rejects.toMatchObject({ code: 'READ_ONLY_MONTH' });
-    await expect(updateEntry('past', 20_000, { now }, database)).rejects.toMatchObject({
-      code: 'READ_ONLY_MONTH',
-    });
-    await expect(deleteEntry('past', { now }, database)).rejects.toMatchObject({
-      code: 'READ_ONLY_MONTH',
-    });
-    expect((await database.entries.get('past'))?.amount).toBe(10_000);
+    const added = await addEntry(
+      { month: previous, cardId: card.id, amount: 1_000 },
+      { now },
+      database,
+    );
+    expect(added.month).toBe(previous);
+
+    const later = new Date(now.getTime() + 60_000);
+    await updateEntry('past', 20_000, { now: later }, database);
+    expect((await database.entries.get('past'))?.amount).toBe(20_000);
+    expect(await listMonthEntries(previous, database)).toHaveLength(2);
+
+    // 다른 월(현재 달)의 내역은 그대로다.
+    expect(await listMonthEntries(current, database)).toHaveLength(1);
+    expect((await database.entries.get(currentEntry.id))?.amount).toBe(5_000);
+
+    await deleteEntry('past', database);
+    expect(await database.entries.get('past')).toBeUndefined();
+    expect(await listMonthEntries(current, database)).toHaveLength(1);
+    expect((await database.entries.get(currentEntry.id))?.amount).toBe(5_000);
   });
 
   it('금액을 수정하면 수정 시각이 갱신되고 다른 내역은 유지된다', async () => {
@@ -306,9 +322,9 @@ describe('사용 내역 CRUD', () => {
   it('금액을 삭제하면 목록에서 제거된다', async () => {
     const cardId = await setupCard();
     const entry = await addEntry({ month: current, cardId, amount: 10_000 }, { now }, database);
-    await deleteEntry(entry.id, { now }, database);
+    await deleteEntry(entry.id, database);
     expect(await listMonthEntries(current, database)).toHaveLength(0);
-    await expect(deleteEntry(entry.id, { now }, database)).rejects.toMatchObject({
+    await expect(deleteEntry(entry.id, database)).rejects.toMatchObject({
       code: 'ENTRY_NOT_FOUND',
     });
   });
@@ -371,6 +387,39 @@ describe('월 전환', () => {
 
     const again = await startNextMonth({ now }, database);
     expect(again).toBe(addMonths(next, 1));
+  });
+
+  it('직접 시작한 새 달은 사용 내역이 없을 때만 취소하고 이전 달로 돌아간다', async () => {
+    await syncActiveMonth({ now }, database);
+    const card = await createCard(cardInput, { now }, database);
+    await addEntry({ month: current, cardId: card.id, amount: 30_000 }, { now }, database);
+    const created = await startNextMonth({ now }, database);
+    expect(created).toBe(next);
+
+    // 사용 내역이 생기면 취소할 수 없다.
+    const entry = await addEntry({ month: next, cardId: card.id, amount: 1_000 }, { now }, database);
+    await expect(cancelActiveMonth(database)).rejects.toMatchObject({ code: 'MONTH_HAS_ENTRIES' });
+    expect(await database.months.get(next)).toBeDefined();
+
+    // 사용 내역을 삭제하면 취소할 수 있고, 해당 월 기록·스냅샷만 제거된다.
+    await deleteEntry(entry.id, database);
+    const back = await cancelActiveMonth(database);
+    expect(back).toBe(current);
+    expect(await readActiveMonth(database)).toBe(current);
+    expect(await database.months.get(next)).toBeUndefined();
+    expect(await database.monthlyCards.where('month').equals(next).count()).toBe(0);
+    expect(await database.months.get(current)).toBeDefined();
+    expect(await listMonthlyCards(current, database)).toHaveLength(1);
+    expect(await listMonthEntries(current, database)).toHaveLength(1);
+  });
+
+  it('자동으로 생성된 달은 취소할 수 없다', async () => {
+    await syncActiveMonth({ now }, database);
+    await expect(cancelActiveMonth(database)).rejects.toMatchObject({
+      code: 'NOT_CANCELABLE_MONTH',
+    });
+    expect(await database.months.get(current)).toBeDefined();
+    expect(await readActiveMonth(database)).toBe(current);
   });
 
   it('존재하지 않는 월로는 활성 월을 바꿀 수 없다', async () => {

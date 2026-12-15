@@ -3,8 +3,6 @@ import { createCard } from '../db/cardsRepo';
 import { addEntry } from '../db/entriesRepo';
 import { ensureMonth } from '../db/monthsRepo';
 import { writeActiveMonth } from '../db/metaRepo';
-import { createId } from '../db/ids';
-import { isPastMonth } from '../domain/month';
 import type { CardRecord, Category } from '../domain/types';
 
 export async function resetAppDatabase(): Promise<void> {
@@ -68,19 +66,7 @@ export async function seedMonth(options: SeedOptions): Promise<{ month: string; 
   for (const entry of options.entries ?? []) {
     const card = cards[entry.cardIndex];
     if (!card) throw new Error(`존재하지 않는 카드 인덱스: ${entry.cardIndex}`);
-    if (isPastMonth(options.month, now)) {
-      // 과거 월은 앱에서 수정할 수 없으므로 테스트 데이터를 직접 넣는다.
-      await db.entries.add({
-        id: createId(),
-        month: options.month,
-        cardId: card.id,
-        amount: entry.amount,
-        createdAt: now.toISOString(),
-        updatedAt: now.toISOString(),
-      });
-    } else {
-      await addEntry({ month: options.month, cardId: card.id, amount: entry.amount }, { now }, db);
-    }
+    await addEntry({ month: options.month, cardId: card.id, amount: entry.amount }, { now }, db);
   }
 
   return { month: options.month, cards };

@@ -1,12 +1,21 @@
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../app/AppContext';
 import { ErrorBanner, InfoBanner } from '../components/Banners';
 import { CardTile } from '../components/CardTile';
-import { GearIcon, MoonIcon, PlusIcon, SunIcon } from '../components/Icons';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  GearIcon,
+  MoonIcon,
+  PlusIcon,
+  SunIcon,
+} from '../components/Icons';
 import { SkipLink } from '../components/SkipLink';
 import { CategorySummary, SummaryPanel } from '../components/Summaries';
-import { isPastMonth, isValidMonthKey, monthLabel } from '../domain/month';
-import { CATEGORY_LABELS } from '../domain/types';
+import { listMonths } from '../db/monthsRepo';
+import { isValidMonthKey, monthLabel } from '../domain/month';
+import type { MonthRecord } from '../domain/types';
 import { useMonthView } from '../hooks/useMonthView';
 
 /**
@@ -24,11 +33,43 @@ export function MainScreen() {
     resolvedTheme,
     setTheme,
   } = useApp();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const requested = searchParams.get('month');
   const month = requested && isValidMonthKey(requested) ? requested : activeMonth;
   const { loading, data, error } = useMonthView(ready ? month : null, refreshToken);
-  const readOnly = month !== null && (month !== activeMonth || isPastMonth(month));
+  const [months, setMonths] = useState<MonthRecord[]>([]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const monthList = await listMonths();
+        if (!cancelled) setMonths(monthList);
+      } catch {
+        if (!cancelled) setMonths([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, refreshToken]);
+
+  const monthIndex = month ? months.findIndex((item) => item.month === month) : -1;
+  const previousMonth = monthIndex > 0 ? months[monthIndex - 1]?.month ?? null : null;
+  const nextMonth =
+    monthIndex >= 0 && monthIndex < months.length - 1
+      ? months[monthIndex + 1]?.month ?? null
+      : null;
+  const isActiveView = month !== null && month === activeMonth;
+
+  const goToMonth = (target: string) => {
+    if (target === activeMonth) {
+      setSearchParams({});
+    } else {
+      setSearchParams({ month: target });
+    }
+  };
 
   if (!ready) {
     return (
@@ -82,24 +123,51 @@ export function MainScreen() {
 
         {data ? (
           <>
-            {readOnly && month ? (
-              <InfoBanner tone="warning">
-                <p className="font-semibold">
-                  {isPastMonth(month)
-                    ? '지난 달 기록은 조회만 가능합니다.'
-                    : '현재 작업 중인 월이 아닙니다. 조회만 가능합니다.'}
+            <nav aria-label="월 이동" className="flex items-center gap-2">
+              <button
+                type="button"
+                className="btn-secondary flex-1 px-2"
+                disabled={!previousMonth}
+                onClick={() => previousMonth && goToMonth(previousMonth)}
+              >
+                <ChevronLeftIcon />
+                이전 달
+              </button>
+              {!isActiveView && activeMonth ? (
+                <button
+                  type="button"
+                  className="btn-primary px-3"
+                  onClick={() => goToMonth(activeMonth)}
+                >
+                  이번 달
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="btn-secondary flex-1 px-2"
+                disabled={!nextMonth}
+                onClick={() => nextMonth && goToMonth(nextMonth)}
+              >
+                다음 달
+                <ChevronRightIcon />
+              </button>
+            </nav>
+
+            {!isActiveView && month ? (
+              <InfoBanner tone="info">
+                <p className="font-semibold">{monthLabel(month)} 기록을 보고 있습니다.</p>
+                <p className="mt-1">
+                  이 달의 사용금액도 상세 화면에서 등록·수정·삭제할 수 있으며, 변경 내용은 이 달에만
+                  반영됩니다.
                 </p>
-                <Link to="/" className="mt-1 inline-flex min-h-11 items-center font-semibold underline">
-                  현재 월로 돌아가기
-                </Link>
               </InfoBanner>
             ) : null}
 
             <SummaryPanel totals={data.summary.overall} />
 
             <div className="grid grid-cols-2 gap-3">
-              <CategorySummary label={CATEGORY_LABELS.required} totals={data.summary.required} />
-              <CategorySummary label={CATEGORY_LABELS.optional} totals={data.summary.optional} />
+              <CategorySummary category="required" totals={data.summary.required} />
+              <CategorySummary category="optional" totals={data.summary.optional} />
             </div>
 
             <section aria-labelledby="cards-heading" className="space-y-3">

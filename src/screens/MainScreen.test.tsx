@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { db } from '../db/db';
+import { writeActiveMonth } from '../db/metaRepo';
+import { ensureMonth } from '../db/monthsRepo';
 import { addMonths, monthLabel, seoulMonthKey } from '../domain/month';
 import { resetAppDatabase, seedMonth } from '../test/fixtures';
 import { renderApp } from '../test/renderApp';
@@ -82,22 +85,74 @@ describe('메인 화면', () => {
     ).toBeInTheDocument();
   });
 
-  it('지난 달을 조회하면 읽기 전용 안내와 보존된 기록을 보여준다', async () => {
+  it('이전 달과 다음 달로 이동하고 이번 달로 즉시 돌아갈 수 있다', async () => {
     await seedMonth({
       month: previous,
       cards: [{ name: '과거 카드', target: 100_000 }],
       entries: [{ cardIndex: 0, amount: 40_000 }],
     });
+    await writeActiveMonth(current, db);
+    await ensureMonth(current, { source: 'auto' }, db);
 
+    const user = userEvent.setup();
     renderApp(`/?month=${previous}`);
 
-    expect(await screen.findByText('지난 달 기록은 조회만 가능합니다.')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: monthLabel(previous) }),
+    ).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: '과거 카드 상세 보기' })).toBeInTheDocument();
 
     const overall = await screen.findByRole('region', { name: '전체 실적 요약' });
     expect(within(overall).getByText('40,000원')).toBeInTheDocument();
     expect(within(overall).getByText('60,000원')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '현재 월로 돌아가기' })).toBeInTheDocument();
+
+    // 과거 월 안내와 현재 달 복귀 버튼이 표시된다.
+    expect(screen.getByText(`${monthLabel(previous)} 기록을 보고 있습니다.`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '이전 달' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '다음 달' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: '다음 달' }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: monthLabel(current) }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '이번 달' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '이전 달' }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: monthLabel(previous) }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '이번 달' }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: monthLabel(current) }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '이번 달' })).not.toBeInTheDocument();
+  });
+
+  it('필수는 파랑, 선택은 주황, 완료는 초록 배지로 구분한다', async () => {
+    await seedMonth({
+      month: current,
+      cards: [
+        { name: '필수 카드', target: 100_000, category: 'required' },
+        { name: '선택 카드', target: 100_000, category: 'optional' },
+      ],
+      entries: [{ cardIndex: 0, amount: 100_000 }],
+    });
+
+    renderApp('/');
+
+    const requiredLink = await screen.findByRole('link', { name: '필수 카드 상세 보기' });
+    expect(requiredLink).toHaveClass('bg-blue-50', 'border-blue-300');
+    expect(requiredLink.querySelector('.bg-blue-500')).not.toBeNull();
+    expect(within(requiredLink).getByText('완료')).toHaveClass('bg-emerald-100');
+
+    const optionalLink = screen.getByRole('link', { name: '선택 카드 상세 보기' });
+    expect(optionalLink).toHaveClass('bg-orange-50', 'border-orange-300');
+    expect(optionalLink.querySelector('.bg-orange-500')).not.toBeNull();
+    expect(within(optionalLink).queryByText('완료')).not.toBeInTheDocument();
+
+    expect(screen.getByRole('region', { name: '필수 분류 요약' })).toHaveClass('bg-blue-50');
+    expect(screen.getByRole('region', { name: '선택 분류 요약' })).toHaveClass('bg-orange-50');
   });
 
   it('카드가 없으면 빈 상태 안내와 카드 추가 버튼을 보여준다', async () => {

@@ -3,14 +3,17 @@ import type { CardSummary } from '../domain/calculations';
 import { progressPercent } from '../domain/calculations';
 import { formatWon } from '../domain/money';
 import { CATEGORY_LABELS } from '../domain/types';
+import { CATEGORY_THEME } from '../lib/categoryTheme';
 import { ChevronRightIcon } from './Icons';
 import { ProgressBar } from './ProgressBar';
 
 export function CardTile({ card, month }: { card: CardSummary; month: string }) {
+  const theme = CATEGORY_THEME[card.category];
+
   return (
     <Link
       to={`/cards/${card.cardId}?month=${month}`}
-      className="panel block transition-colors hover:border-indigo-300 active:bg-slate-50 dark:hover:border-indigo-700 dark:active:bg-slate-800"
+      className={`panel block transition-colors ${theme.card} ${theme.interactive}`}
       aria-label={`${card.name} 상세 보기`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -24,7 +27,8 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
             ) : null}
           </div>
           <p className="hint mt-1">
-            {CATEGORY_LABELS[card.category]} · 할인율 {card.rate}% · 내역 {card.entryCount}건
+            <span className={`font-semibold ${theme.label}`}>{CATEGORY_LABELS[card.category]}</span>
+            {' · '}할인율 {card.rate}% · 내역 {card.entryCount}건
           </p>
         </div>
         <ChevronRightIcon className="mt-1 h-5 w-5 shrink-0 text-slate-400" />
@@ -50,7 +54,12 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
       </dl>
 
       <div className="mt-3 flex items-center gap-3">
-        <ProgressBar value={card.progress} label={`${card.name} 달성률`} className="mt-0 flex-1" />
+        <ProgressBar
+          value={card.progress}
+          label={`${card.name} 달성률`}
+          className="mt-0 flex-1"
+          barClassName={theme.progress}
+        />
         <span className="tabular w-10 text-right text-xs font-semibold">
           {progressPercent(card.progress)}%
         </span>

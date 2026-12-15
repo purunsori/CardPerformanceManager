@@ -2,23 +2,14 @@ import { Link } from 'react-router-dom';
 import type { CardSummary } from '../domain/calculations';
 import { progressPercent } from '../domain/calculations';
 import { formatWon } from '../domain/money';
-import { compareMonths, seoulMonthKey } from '../domain/month';
 import { CATEGORY_LABELS } from '../domain/types';
-import { CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
+import { archivedCardNotice, CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
 import { ChevronRightIcon } from './Icons';
 import { ProgressBar } from './ProgressBar';
 
 export function CardTile({ card, month }: { card: CardSummary; month: string }) {
   const theme = CATEGORY_THEME[card.category];
-  const archivedMonth = card.archivedAt ? seoulMonthKey(new Date(card.archivedAt)) : null;
-  const archivedNotice =
-    card.archived && archivedMonth
-      ? compareMonths(month, archivedMonth) === 0
-        ? '이번 달 집계 포함 · 다음 달부터 제외'
-        : compareMonths(month, archivedMonth) < 0
-          ? '과거 기록 · 집계 포함'
-          : '보관됨 · 기존 내역만 표시'
-      : null;
+  const archivedNotice = card.archived ? archivedCardNotice(month, card.archivedAt) : null;
 
   return (
     <Link

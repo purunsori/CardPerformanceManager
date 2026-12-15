@@ -17,7 +17,7 @@ import { compareMonths, formatSeoulDateTime, isValidMonthKey, monthLabel, seoulM
 import type { EntryRecord } from '../domain/types';
 import { CATEGORY_LABELS } from '../domain/types';
 import { useMonthView } from '../hooks/useMonthView';
-import { CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
+import { archivedCardNotice, CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
 
 /** 개별 카드 상세: 사용금액 입력/수정/삭제와 내역 관리. */
 export function CardDetailScreen() {
@@ -194,11 +194,10 @@ export function CardDetailScreen() {
             {canAddEntries ? <AmountPad onAdd={handleAdd} /> : null}
             {card.archived ? (
               <p className="hint">
-                {card.archivedAt && month && compareMonths(month, seoulMonthKey(new Date(card.archivedAt))) === 0
-                  ? '보관된 카드입니다. 이번 달 집계 포함 · 다음 달부터 제외됩니다. 기존 내역은 조회·수정·삭제할 수 있지만 새 내역은 등록할 수 없습니다.'
-                  : card.archivedAt && month && compareMonths(month, seoulMonthKey(new Date(card.archivedAt))) < 0
-                    ? '보관된 카드의 과거 기록입니다. 집계와 기존 내역을 보존하며 조회·수정·삭제할 수 있습니다.'
-                    : '보관된 카드입니다. 기존 내역만 조회·수정·삭제할 수 있으며 새 내역은 등록할 수 없습니다.'}
+                보관된 카드입니다. {month ? archivedCardNotice(month, card.archivedAt) : null}
+                {month && compareMonths(month, seoulMonthKey()) < 0
+                  ? ' 집계와 기존 내역을 보존하며 조회·수정·삭제할 수 있습니다.'
+                  : ' 기존 내역은 조회·수정·삭제할 수 있지만 새 내역은 등록할 수 없습니다.'}
               </p>
             ) : null}
 

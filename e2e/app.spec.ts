@@ -224,11 +224,11 @@ test('전체 실적 금액은 원래 글자 크기를 유지하고 공간이 부
           }
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
           const rowCount = new Set(amounts.map(({ row }) => row)).size;
+          if (!largeAmounts && width >= 360 && scale === 1) expect(rowCount).toBe(1);
           if (rowCount > 1) {
             // 허용되는 줄바꿈은 세 항목의 자연 너비가 실제로 부족할 때만 발생해야 한다.
             const naturalTotal = amounts.reduce((sum, amount) => sum + amount.itemWidth, 0) + 16;
             expect(naturalTotal).toBeGreaterThan((amounts[0]?.containerWidth ?? 0) + 0.5);
-            expect(largeAmounts || naturalTotal > (amounts[0]?.containerWidth ?? 0) + 0.5).toBe(true);
           }
         }
       }
@@ -606,6 +606,16 @@ test('계산기 입력은 한 줄로 배치되고 결과 영역은 기존 스타
           expect(await input.evaluate((element) => getComputedStyle(element).textAlign)).toBe('right');
           expect(await input.evaluate((element) => parseFloat(getComputedStyle(element).fontSize)))
             .toBeCloseTo(18 * scale);
+          const fit = await input.evaluate((element) => {
+            const style = getComputedStyle(element);
+            const canvas = document.createElement('canvas').getContext('2d')!;
+            canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+            return {
+              textWidth: canvas.measureText((element as HTMLInputElement).value).width,
+              contentWidth: element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+            };
+          });
+          expect(fit.textWidth).toBeLessThanOrEqual(fit.contentWidth + 0.5);
         }
 
         for (const label of ['팀원', '그룹장', '외주']) {
@@ -652,6 +662,46 @@ test('계산기 입력은 한 줄로 배치되고 결과 영역은 기존 스타
         expect(resultStyles[4]!.fontSize).toBeCloseTo(14 * scale);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       }
+    }
+  }
+});
+
+test('계산기 9자리 금액과 최대 인원 입력이 레이아웃을 깨지 않는다', async ({ page }) => {
+  await page.goto('./#/dinner-calculator');
+  await page.getByRole('textbox', { name: '1인당 저녁식대' }).fill('123456789');
+  await page.getByRole('textbox', { name: '팀비' }).fill('999999999');
+  await page.getByRole('textbox', { name: '팀원' }).fill('9007199254740991');
+  await expect(page.getByText('입력값 자동 저장')).toBeVisible();
+
+  const measure = async (name: string) => page.getByRole('textbox', { name }).evaluate((element) => {
+    const style = getComputedStyle(element);
+    const canvas = document.createElement('canvas').getContext('2d')!;
+    canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return {
+      value: (element as HTMLInputElement).value,
+      textWidth: canvas.measureText((element as HTMLInputElement).value).width,
+      contentWidth: element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      height: element.getBoundingClientRect().height,
+    };
+  });
+
+  for (const [option, scale] of [['기본 100%', 1], ['크게 115%', 1.15], ['매우 크게 130%', 1.3]] as const) {
+    await page.goto('./#/settings');
+    await page.getByRole('radio', { name: option, exact: true }).check();
+    await page.goto('./#/dinner-calculator');
+    for (const width of [320, 360, 390, 412]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const name of ['1인당 저녁식대', '팀비', '팀원']) {
+        const fit = await measure(name);
+        expect(fit.height).toBeGreaterThanOrEqual(44);
+        expect(fit.value).not.toBe('');
+        if (name !== '팀원' && fit.textWidth > fit.contentWidth + 0.5) {
+          // 9자리 금액이 잘리는 경우는 가장 좁은 화면 또는 가장 큰 글자 크기뿐이다.
+          expect(width === 320 || scale === 1.3).toBe(true);
+        }
+        // 최대 인원(16자리)은 어떤 너비에서도 입력칸 내부 스크롤로 표시되며 레이아웃은 깨지지 않는다.
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     }
   }
 });

@@ -7,6 +7,7 @@ import {
   backupFileName,
   countBackupRecords,
   createBackup,
+  fingerprintRestoreCopy,
   getCurrentBackupValidation,
   getCurrentRecordCounts,
   getRestoreRecoverySnapshot,
@@ -398,6 +399,96 @@ describe('백업 왕복 복원', () => {
     await writeLastBackupAt(newer, targetDb);
     await undoLastRestore(targetDb, now);
     expect(await readLastBackupAt(targetDb)).toBe(newer.toISOString());
+  });
+
+  it('손상 복구 후에도 기존 정상 안전 사본을 보존하고 되돌릴 수 있다', async () => {
+    await seed(targetDb);
+    const beforeFirst = await normalize(targetDb);
+    await seed(sourceDb);
+    const backup = await createBackup(sourceDb, now);
+    await restoreBackup(backup, targetDb, now);
+    const safetyBefore = await getRestoreSafetySnapshot(targetDb);
+    expect(safetyBefore).not.toBeNull();
+
+    const card = (await targetDb.cards.toArray())[0]!;
+    await targetDb.cards.put({ ...card, target: 0 });
+    await restoreBackup(backup, targetDb, now, {
+      allowCorruptedCurrentRecovery: true,
+      overwriteSafetyConfirmed: true,
+    });
+    expect(await getRestoreSafetySnapshot(targetDb)).toEqual(safetyBefore);
+    expect(await hasRestoreRecoverySnapshot(targetDb)).toBe(true);
+
+    await undoLastRestore(targetDb, now);
+    expect(await normalize(targetDb)).toEqual(beforeFirst);
+  });
+
+  it('연속 손상 복구는 확인 없이는 원본 복구 사본을 덮어쓰지 않는다', async () => {
+    await seed(targetDb);
+    const card = (await targetDb.cards.toArray())[0]!;
+    await targetDb.cards.put({ ...card, target: 0 });
+    await seed(sourceDb);
+    const backup = await createBackup(sourceDb, now);
+    await restoreBackup(backup, targetDb, now, { allowCorruptedCurrentRecovery: true });
+    const firstRecovery = await getRestoreRecoverySnapshot(targetDb);
+    const firstFingerprint = fingerprintRestoreCopy(firstRecovery!.backup);
+
+    const restoredCard = (await targetDb.cards.toArray())[0]!;
+    await targetDb.cards.put({ ...restoredCard, target: 2_000_000_000 });
+    const beforeSecond = await normalize(targetDb);
+
+    await expect(
+      restoreBackup(backup, targetDb, now, { allowCorruptedCurrentRecovery: true }),
+    ).rejects.toMatchObject({ code: 'RESTORE_RECOVERY_OVERWRITE_CONFIRMATION_REQUIRED' });
+    expect(await normalize(targetDb)).toEqual(beforeSecond);
+    expect(fingerprintRestoreCopy((await getRestoreRecoverySnapshot(targetDb))!.backup))
+      .toBe(firstFingerprint);
+
+    await expect(
+      restoreBackup(backup, targetDb, now, {
+        allowCorruptedCurrentRecovery: true,
+        overwriteRecoveryConfirmed: true,
+        expectedRecoveryFingerprint: 'stale-fingerprint',
+      }),
+    ).rejects.toMatchObject({ code: 'STALE_RESTORE_CONFIRMATION' });
+    expect(await normalize(targetDb)).toEqual(beforeSecond);
+
+    await restoreBackup(backup, targetDb, now, {
+      allowCorruptedCurrentRecovery: true,
+      overwriteRecoveryConfirmed: true,
+      expectedRecoveryFingerprint: firstFingerprint,
+    });
+    expect(await normalize(targetDb)).toEqual(await normalize(sourceDb));
+    expect(fingerprintRestoreCopy((await getRestoreRecoverySnapshot(targetDb))!.backup))
+      .not.toBe(firstFingerprint);
+  });
+
+  it('오래된 안전 사본 확인은 다른 탭의 변경 후 재사용하지 않는다', async () => {
+    await seed(targetDb);
+    await seed(sourceDb);
+    const backup = await createBackup(sourceDb, now);
+    await restoreBackup(backup, targetDb, now);
+    const before = await normalize(targetDb);
+    const safetyBefore = await getRestoreSafetySnapshot(targetDb);
+
+    await expect(
+      restoreBackup(backup, targetDb, now, {
+        overwriteSafetyConfirmed: true,
+        expectedSafetyFingerprint: 'stale-fingerprint',
+      }),
+    ).rejects.toMatchObject({ code: 'STALE_RESTORE_CONFIRMATION' });
+    expect(await normalize(targetDb)).toEqual(before);
+    expect(await getRestoreSafetySnapshot(targetDb)).toEqual(safetyBefore);
+  });
+
+  it('내부 현재 데이터 검증은 파일 크기 상한과 구분한다', async () => {
+    const backup = clone(await createBackup(sourceDb, now));
+    const oversized = {
+      ...backup,
+      data: { ...backup.data, padding: 'x'.repeat(MAX_BACKUP_BYTES) },
+    };
+    expect(validateBackup(oversized).ok).toBe(false);
+    expect(validateBackup(oversized, { skipSizeLimit: true }).ok).toBe(true);
   });
 
   it('v3 백업은 계산기 입력값을 복원하고 v1·v2 백업은 기존 입력값을 보존한다', async () => {

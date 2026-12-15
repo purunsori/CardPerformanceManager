@@ -18,9 +18,11 @@ import {
   backupFileName,
   countBackupRecords,
   createBackup,
+  fingerprintRestoreCopy,
   getCurrentBackupValidation,
   getCurrentRecordCounts,
   getRestoreRecoverySnapshot,
+  getRestoreSafetyRecord,
   getRestoreSafetySnapshot,
   hasRestoreRecoverySnapshot,
   hasRestoreSafetySnapshot,
@@ -109,6 +111,9 @@ export function SettingsScreen() {
     targetCounts: BackupRecordCounts;
     includesDinnerCalculator: boolean;
     hasSafetySnapshot: boolean;
+    safetyFingerprint: string | null;
+    hasRecoverySnapshot: boolean;
+    recoveryFingerprint: string | null;
     currentValidation: CurrentBackupValidation;
   } | null>(null);
   const [restoreErrors, setRestoreErrors] = useState<string[]>([]);
@@ -296,10 +301,11 @@ export function SettingsScreen() {
     }
 
     try {
-      const [currentCounts, validation, safety] = await Promise.all([
+      const [currentCounts, validation, safetyRecord, recoveryRecord] = await Promise.all([
         getCurrentRecordCounts(),
         getCurrentBackupValidation(),
-        hasRestoreSafetySnapshot(),
+        getRestoreSafetyRecord(),
+        getRestoreRecoverySnapshot(),
       ]);
       setCurrentValidation(validation);
       setRestoreRiskConfirmed(false);
@@ -308,7 +314,10 @@ export function SettingsScreen() {
         currentCounts,
         targetCounts: countBackupRecords(result.value.data),
         includesDinnerCalculator: result.includesDinnerCalculator,
-        hasSafetySnapshot: safety,
+        hasSafetySnapshot: Boolean(safetyRecord),
+        safetyFingerprint: safetyRecord ? fingerprintRestoreCopy(safetyRecord.backup) : null,
+        hasRecoverySnapshot: Boolean(recoveryRecord),
+        recoveryFingerprint: recoveryRecord ? fingerprintRestoreCopy(recoveryRecord.backup) : null,
         currentValidation: validation,
       });
     } catch (error) {
@@ -323,7 +332,12 @@ export function SettingsScreen() {
     try {
       const summary = await restoreBackup(pendingRestore.raw, db, new Date(), {
         allowCorruptedCurrentRecovery: wasCorrupted,
-        overwriteSafetyConfirmed: pendingRestore.hasSafetySnapshot,
+        overwriteSafetyConfirmed:
+          !wasCorrupted && pendingRestore.hasSafetySnapshot ? restoreRiskConfirmed : false,
+        overwriteRecoveryConfirmed:
+          wasCorrupted && pendingRestore.hasRecoverySnapshot ? restoreRiskConfirmed : false,
+        expectedSafetyFingerprint: wasCorrupted ? undefined : pendingRestore.safetyFingerprint,
+        expectedRecoveryFingerprint: wasCorrupted ? pendingRestore.recoveryFingerprint : undefined,
       });
       const month = await syncActiveMonth();
       switchActiveMonth(month);
@@ -331,12 +345,12 @@ export function SettingsScreen() {
       setPendingRestore(null);
       setRestoreErrors([]);
       setRestoreRiskConfirmed(false);
-      setHasSafetySnapshot(!wasCorrupted);
+      setHasSafetySnapshot((previous) => (wasCorrupted ? previous : true));
       setHasRecoverySnapshot((previous) => previous || wasCorrupted);
       setStatus({
         tone: 'success',
         text: wasCorrupted
-          ? `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건. 손상된 이전 데이터는 원본 복구 사본으로 별도 보관했습니다.`
+          ? `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건. 손상된 이전 데이터는 원본 복구 사본으로 별도 보관했고, 기존 정상 안전 사본은 그대로 유지했습니다.`
           : `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건, 정기 결제 항목 ${summary.recurringItems}개, 정기 결제 완료 ${summary.recurringCompletions}건. 필요하면 아래에서 복원 직전 상태로 되돌릴 수 있습니다.`,
       });
     } catch (error) {
@@ -781,6 +795,14 @@ export function SettingsScreen() {
                 pendingRestore.hasSafetySnapshot && pendingRestore.currentValidation.ok
                   ? '\n기존 안전 사본은 새 사본으로 덮어씁니다. 먼저 파일을 내보낼 수 있습니다.'
                   : ''
+              }${
+                !pendingRestore.currentValidation.ok && pendingRestore.hasSafetySnapshot
+                  ? '\n기존 정상 안전 사본은 삭제하지 않고 그대로 유지합니다.'
+                  : ''
+              }${
+                !pendingRestore.currentValidation.ok && pendingRestore.hasRecoverySnapshot
+                  ? '\n기존 원본 복구 사본도 새 사본으로 덮어씁니다. 먼저 파일을 내보낼 수 있습니다.'
+                  : ''
               }`
             : ''
         }
@@ -812,6 +834,12 @@ export function SettingsScreen() {
                 있으므로 필요하면 취소 후 먼저 파일로 내보내 주세요.
               </p>
             ) : null}
+            {!pendingRestore.currentValidation.ok && pendingRestore.hasRecoverySnapshot ? (
+              <p className="hint">
+                기존 원본 복구 사본도 이 브라우저 저장소에 남아 있습니다. 필요하면 취소 후 먼저 파일로 내보내
+                주세요. 브라우저 데이터를 삭제하면 함께 소실될 수 있습니다.
+              </p>
+            ) : null}
             <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">
               <input
                 type="checkbox"
@@ -828,7 +856,7 @@ export function SettingsScreen() {
       <ConfirmDialog
         open={confirmUndoRestore}
         title="복원 직전 상태로 되돌릴까요?"
-        description="가장 최근 백업 복원 직전의 전체 데이터로 현재 데이터를 교체합니다. 되돌린 뒤에는 안전 사본이 삭제됩니다."
+        description="가장 최근 정상 복원 직전의 전체 데이터로 현재 데이터를 교체합니다. 손상 데이터 원본 복구 사본으로는 되돌릴 수 없습니다. 되돌린 뒤에는 안전 사본이 삭제됩니다."
         confirmLabel="되돌리기"
         tone="danger"
         busy={busy}

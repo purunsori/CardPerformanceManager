@@ -42,6 +42,33 @@ export interface RestoreBackupOptions {
   allowCorruptedCurrentRecovery?: boolean;
   /** 기존 안전 사본을 새 안전 사본으로 덮어쓰는 것을 확인했다. */
   overwriteSafetyConfirmed?: boolean;
+  /** 기존 원본 복구 사본을 새 사본으로 덮어쓰는 것을 확인했다. */
+  overwriteRecoveryConfirmed?: boolean;
+  /** 확인 시점의 안전 사본 지문. 트랜잭션 내 현재 사본과 다르면 오래된 확인으로 보고 중단한다. */
+  expectedSafetyFingerprint?: string | null;
+  /** 확인 시점의 원본 복구 사본 지문. */
+  expectedRecoveryFingerprint?: string | null;
+}
+
+export interface ValidateBackupOptions {
+  /** 내부 현재 DB 검증에는 파일 크기 상한을 적용하지 않는다. */
+  skipSizeLimit?: boolean;
+}
+
+/** 사본 내용 변경을 감지하기 위한 짧은 지문(보안용 해시는 아님). */
+export function fingerprintRestoreCopy(value: unknown): string {
+  let text = '';
+  try {
+    text = JSON.stringify(value) ?? '';
+  } catch {
+    text = String(value);
+  }
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${text.length}:${hash.toString(16)}`;
 }
 
 export interface CurrentBackupValidation {
@@ -519,20 +546,25 @@ function normalizeBackupData(
  * 백업 JSON을 검증한다.
  * 버전/필드/참조/중복/금액 합계를 확인하고, 문제가 있으면 아무 것도 수정하지 않는다.
  */
-export function validateBackup(raw: unknown): BackupValidationResult {
+export function validateBackup(
+  raw: unknown,
+  options: ValidateBackupOptions = {},
+): BackupValidationResult {
   const context: ValidationContext = { errors: [], warnings: [] };
 
   if (!isRecord(raw)) {
     return { ok: false, errors: ['백업 파일 형식이 아닙니다.'] };
   }
   noteUnknownFields(context, raw, ['app', 'version', 'exportedAt', 'data']);
-  try {
-    const serialized = JSON.stringify(raw);
-    if (typeof serialized === 'string' && new TextEncoder().encode(serialized).byteLength > MAX_BACKUP_BYTES) {
-      pushError(context, '백업 파일이 너무 큽니다. 파일 크기를 확인한 뒤 다시 시도해 주세요.');
+  if (!options.skipSizeLimit) {
+    try {
+      const serialized = JSON.stringify(raw);
+      if (typeof serialized === 'string' && new TextEncoder().encode(serialized).byteLength > MAX_BACKUP_BYTES) {
+        pushError(context, '백업 파일이 너무 큽니다. 파일 크기를 확인한 뒤 다시 시도해 주세요.');
+      }
+    } catch {
+      pushError(context, '백업 데이터를 읽을 수 없습니다.');
     }
-  } catch {
-    pushError(context, '백업 데이터를 읽을 수 없습니다.');
   }
   if (raw.app !== BACKUP_APP) {
     pushError(context, '이 앱에서 만든 백업 파일이 아닙니다.');
@@ -944,12 +976,15 @@ export async function getCurrentBackupValidation(
 ): Promise<CurrentBackupValidation> {
   return database.transaction('r', backupTables(database), async () => {
     const payload = await readBackupPayload(database, true);
-    const validated = validateBackup({
-      app: BACKUP_APP,
-      version: BACKUP_VERSION,
-      exportedAt: new Date().toISOString(),
-      data: payload,
-    });
+    const validated = validateBackup(
+      {
+        app: BACKUP_APP,
+        version: BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        data: payload,
+      },
+      { skipSizeLimit: true },
+    );
     return validated.ok
       ? { ok: true, errors: [] }
       : { ok: false, errors: validated.errors };
@@ -984,10 +1019,16 @@ export function restoreRecoveryFileName(now: Date = new Date()): string {
   return backupFileName(now).replace('backup', 'recovery');
 }
 
+export async function getRestoreSafetyRecord(
+  database: AppDatabase = db,
+): Promise<RestoreSafetyRecord | null> {
+  return (await database.restoreSafety.get(RESTORE_SAFETY_ID)) ?? null;
+}
+
 export async function getRestoreSafetySnapshot(
   database: AppDatabase = db,
 ): Promise<BackupFile | null> {
-  const record: RestoreSafetyRecord | undefined = await database.restoreSafety.get(RESTORE_SAFETY_ID);
+  const record = await getRestoreSafetyRecord(database);
   if (!record) return null;
   const validated = validateBackup(record.backup);
   if (!validated.ok) {
@@ -1023,20 +1064,42 @@ export async function restoreBackup(
     [...backupTables(database), database.restoreSafety, database.restoreRecovery],
     async () => {
       const current = await readBackupPayload(database, true);
-      const safetyResult = validateBackup({
-        app: BACKUP_APP,
-        version: BACKUP_VERSION,
-        exportedAt: nowIso,
-        data: current,
-      });
+      const safetyResult = validateBackup(
+        {
+          app: BACKUP_APP,
+          version: BACKUP_VERSION,
+          exportedAt: nowIso,
+          data: current,
+        },
+        { skipSizeLimit: true },
+      );
+
+      const staleConfirmation = () =>
+        new AppError(
+          'STALE_RESTORE_CONFIRMATION',
+          '다른 탭에서 사본이 변경되었습니다. 복원 위험을 다시 확인해 주세요.',
+        );
 
       if (safetyResult.ok) {
         const existingSafety = await database.restoreSafety.get(RESTORE_SAFETY_ID);
-        if (existingSafety && !options.overwriteSafetyConfirmed) {
-          throw new AppError(
-            'RESTORE_SAFETY_OVERWRITE_CONFIRMATION_REQUIRED',
-            '기존 복원 안전 사본이 있습니다. 덮어쓰기 전에 내보내거나 명시적으로 확인해 주세요.',
-          );
+        if (existingSafety) {
+          if (!options.overwriteSafetyConfirmed) {
+            throw new AppError(
+              'RESTORE_SAFETY_OVERWRITE_CONFIRMATION_REQUIRED',
+              '기존 복원 안전 사본이 있습니다. 덮어쓰기 전에 내보내거나 명시적으로 확인해 주세요.',
+            );
+          }
+          if (
+            options.expectedSafetyFingerprint !== undefined &&
+            options.expectedSafetyFingerprint !== fingerprintRestoreCopy(existingSafety.backup)
+          ) {
+            throw staleConfirmation();
+          }
+        } else if (
+          options.expectedSafetyFingerprint !== undefined &&
+          options.expectedSafetyFingerprint !== null
+        ) {
+          throw staleConfirmation();
         }
         await database.restoreSafety.put({
           id: RESTORE_SAFETY_ID,
@@ -1050,13 +1113,33 @@ export async function restoreBackup(
             `현재 데이터 검증에 실패했습니다. 위험을 확인한 뒤 복구해야 합니다. ${safetyResult.errors.join('\n')}`,
           );
         }
+        const existingRecovery = await database.restoreRecovery.get(RESTORE_RECOVERY_ID);
+        if (existingRecovery) {
+          if (!options.overwriteRecoveryConfirmed) {
+            throw new AppError(
+              'RESTORE_RECOVERY_OVERWRITE_CONFIRMATION_REQUIRED',
+              '기존 손상 데이터 원본 복구 사본이 있습니다. 덮어쓰기 전에 내보내거나 명시적으로 확인해 주세요.',
+            );
+          }
+          if (
+            options.expectedRecoveryFingerprint !== undefined &&
+            options.expectedRecoveryFingerprint !== fingerprintRestoreCopy(existingRecovery.backup)
+          ) {
+            throw staleConfirmation();
+          }
+        } else if (
+          options.expectedRecoveryFingerprint !== undefined &&
+          options.expectedRecoveryFingerprint !== null
+        ) {
+          throw staleConfirmation();
+        }
+        // 정상 안전 사본은 손상 복구로 지우지 않고 독립적으로 보존한다.
         await database.restoreRecovery.put({
           id: RESTORE_RECOVERY_ID,
           createdAt: nowIso,
           backup: current,
           validationErrors: safetyResult.errors,
         });
-        await database.restoreSafety.delete(RESTORE_SAFETY_ID);
       }
 
       await applyBackup(database, backup, activeMonth, result.includesDinnerCalculator);

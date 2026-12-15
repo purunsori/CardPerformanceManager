@@ -73,7 +73,7 @@ export function DinnerCalculatorScreen() {
       type="text"
       inputMode="numeric"
       autoComplete="off"
-      className="field-input min-w-0 text-right tabular"
+      className="field-input min-w-0 flex-1 text-right tabular"
       value={String(value)}
       aria-invalid={invalidField === field}
       aria-describedby={invalidField === field ? 'dinner-input-error' : undefined}
@@ -117,7 +117,7 @@ export function DinnerCalculatorScreen() {
                 0 이상 9,007,199,254,740,991 이하의 정수를 입력해 주세요.
               </p>
             )}
-            <section className="panel space-y-3" aria-labelledby="dinner-amounts">
+            <section className="panel space-y-2" aria-labelledby="dinner-amounts">
               <div className="flex items-center justify-between gap-2">
                 <h2 id="dinner-amounts" className="text-sm font-bold">기본 금액</h2>
                 <p role="status" className="hint">
@@ -125,27 +125,25 @@ export function DinnerCalculatorScreen() {
                 </p>
               </div>
               {DINNER_AMOUNTS.map(({ field, label }) => (
-                <div key={field}>
-                  <label htmlFor={`dinner-${field}`} className="label">{label}</label>
-                  <div className="mt-1 flex items-center gap-2">
-                    {numberInput(field, settings[field])}
-                    <span className="hint">원</span>
-                  </div>
+                <div key={field} className="flex items-center gap-2">
+                  <label htmlFor={`dinner-${field}`} className="label shrink-0 whitespace-nowrap">{label}</label>
+                  {numberInput(field, settings[field])}
+                  <span className="hint shrink-0">원</span>
                 </div>
               ))}
             </section>
 
-            <section className="panel space-y-3" aria-labelledby="dinner-counts">
+            <section className="panel space-y-2" aria-labelledby="dinner-counts">
               <h2 id="dinner-counts" className="text-sm font-bold">구분별 인원</h2>
               {DINNER_GROUPS.map(({ field, label }) => {
                 const count = settings[field];
                 return (
-                  <div key={field}>
-                    <label htmlFor={`dinner-${field}`} className="label">{label}</label>
-                    <div className="mt-1 flex items-center gap-1.5">
+                  <div key={field} className="flex items-center gap-2">
+                    <label htmlFor={`dinner-${field}`} className="label shrink-0 whitespace-nowrap">{label}</label>
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
                       <button
                         type="button"
-                        className="btn-secondary min-h-11 min-w-11 px-2"
+                        className="btn-secondary min-h-11 min-w-11 shrink-0 px-2"
                         aria-label={`${label} 인원 줄이기`}
                         disabled={count === 0}
                         onClick={() => update({ [field]: count - 1 })}
@@ -153,7 +151,7 @@ export function DinnerCalculatorScreen() {
                       {numberInput(field, count)}
                       <button
                         type="button"
-                        className="btn-secondary min-h-11 min-w-11 px-2"
+                        className="btn-secondary min-h-11 min-w-11 shrink-0 px-2"
                         aria-label={`${label} 인원 늘리기`}
                         disabled={count === Number.MAX_SAFE_INTEGER}
                         onClick={() => update({ [field]: count + 1 })}

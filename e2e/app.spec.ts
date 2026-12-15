@@ -543,6 +543,97 @@ test('설정 하단의 계산기 메뉴가 라이트·다크와 세 글자 크�
   await expect(extras).toBeVisible();
 });
 
+test('계산기 입력은 한 줄로 배치되고 결과 영역은 기존 스타일을 유지한다', async ({ page }) => {
+  await page.goto('./#/dinner-calculator');
+  await page.getByRole('textbox', { name: '1인당 저녁식대' }).fill('12000');
+  await page.getByRole('textbox', { name: '팀비' }).fill('100000');
+  await page.getByRole('textbox', { name: '팀원' }).fill('14');
+  await page.getByRole('textbox', { name: '그룹장' }).fill('1');
+  await page.getByRole('textbox', { name: '외주' }).fill('3');
+  await expect(page.getByText('입력값 자동 저장')).toBeVisible();
+
+  const amounts = page.getByRole('region', { name: '기본 금액' });
+  const counts = page.getByRole('region', { name: '구분별 인원' });
+  const results = page.getByRole('region', { name: '계산 결과' });
+  const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
+
+  for (const theme of ['라이트', '다크']) {
+    for (const [option, scale] of [['기본 100%', 1], ['크게 115%', 1.15], ['매우 크게 130%', 1.3]] as const) {
+      await page.goto('./#/settings');
+      await page.getByRole('radio', { name: theme, exact: true }).check();
+      await page.getByRole('radio', { name: option, exact: true }).check();
+      await page.goto('./#/dinner-calculator');
+
+      for (const width of [320, 360, 390, 412]) {
+        await page.setViewportSize({ width, height: 800 });
+
+        for (const [index, label] of ['1인당 저녁식대', '팀비'].entries()) {
+          const labelBox = await amounts.getByText(label, { exact: true }).boundingBox();
+          const input = amounts.getByRole('textbox', { name: label });
+          const inputBox = await input.boundingBox();
+          const unitBox = await amounts.getByText('원', { exact: true }).nth(index).boundingBox();
+          expect(labelBox).not.toBeNull();
+          expect(inputBox).not.toBeNull();
+          expect(unitBox).not.toBeNull();
+          expect(Math.abs(centerY(labelBox!) - centerY(inputBox!))).toBeLessThan(2);
+          expect(Math.abs(centerY(unitBox!) - centerY(inputBox!))).toBeLessThan(2);
+          expect(inputBox!.x - (labelBox!.x + labelBox!.width)).toBeGreaterThanOrEqual(-0.5);
+          expect(inputBox!.x - (labelBox!.x + labelBox!.width)).toBeLessThanOrEqual(12);
+          expect(unitBox!.x).toBeGreaterThanOrEqual(inputBox!.x + inputBox!.width - 0.5);
+          expect(inputBox!.height).toBeGreaterThanOrEqual(44);
+          expect(await input.evaluate((element) => getComputedStyle(element).textAlign)).toBe('right');
+          expect(await input.evaluate((element) => parseFloat(getComputedStyle(element).fontSize)))
+            .toBeCloseTo(18 * scale);
+        }
+
+        for (const label of ['팀원', '그룹장', '외주']) {
+          const labelBox = await counts.getByText(label, { exact: true }).boundingBox();
+          const minus = counts.getByRole('button', { name: `${label} 인원 줄이기` });
+          const plus = counts.getByRole('button', { name: `${label} 인원 늘리기` });
+          const input = counts.getByRole('textbox', { name: label });
+          const minusBox = await minus.boundingBox();
+          const plusBox = await plus.boundingBox();
+          const inputBox = await input.boundingBox();
+          expect(labelBox).not.toBeNull();
+          expect(minusBox).not.toBeNull();
+          expect(plusBox).not.toBeNull();
+          expect(inputBox).not.toBeNull();
+          expect(Math.abs(centerY(labelBox!) - centerY(inputBox!))).toBeLessThan(2);
+          expect(Math.abs(centerY(minusBox!) - centerY(inputBox!))).toBeLessThan(2);
+          expect(Math.abs(centerY(plusBox!) - centerY(inputBox!))).toBeLessThan(2);
+          expect(minusBox!.x - (labelBox!.x + labelBox!.width)).toBeGreaterThanOrEqual(-0.5);
+          expect(minusBox!.x - (labelBox!.x + labelBox!.width)).toBeLessThanOrEqual(12);
+          expect(minusBox!.width).toBeGreaterThanOrEqual(44);
+          expect(plusBox!.width).toBeGreaterThanOrEqual(44);
+          expect(inputBox!.height).toBeGreaterThanOrEqual(44);
+          expect(await input.evaluate((element) => getComputedStyle(element).textAlign)).toBe('right');
+        }
+
+        await expect(results).toHaveClass('panel space-y-3');
+        await expect(results.getByRole('heading', { name: '계산 결과' })).toHaveClass('text-sm font-bold');
+        await expect(results.getByText('총 저녁 회식 금액: 316,000원', { exact: true }))
+          .toHaveClass('tabular text-xl font-bold');
+        const resultStyles = await results.evaluate((section) => [...section.children].map((element) => ({
+          text: element.textContent,
+          fontSize: parseFloat(getComputedStyle(element).fontSize),
+          fontWeight: getComputedStyle(element).fontWeight,
+        })));
+        expect(resultStyles[0]).toMatchObject({ fontWeight: '700' });
+        expect(resultStyles[0]!.fontSize).toBeCloseTo(14 * scale);
+        expect(resultStyles[1]).toMatchObject({ fontWeight: '600' });
+        expect(resultStyles[1]!.fontSize).toBeCloseTo(14 * scale);
+        expect(resultStyles[2]).toMatchObject({ fontWeight: '400' });
+        expect(resultStyles[2]!.fontSize).toBeCloseTo(12.2 * scale);
+        expect(resultStyles[3]).toMatchObject({ fontWeight: '700' });
+        expect(resultStyles[3]!.fontSize).toBeCloseTo(20 * scale);
+        expect(resultStyles[4]).toMatchObject({ fontWeight: '400' });
+        expect(resultStyles[4]!.fontSize).toBeCloseTo(14 * scale);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      }
+    }
+  }
+});
+
 test('팀 저녁식대는 월 변경과 독립적이며 오프라인에서 계산·복사·저장된다', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('./');

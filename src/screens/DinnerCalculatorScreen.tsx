@@ -73,7 +73,7 @@ export function DinnerCalculatorScreen() {
       type="text"
       inputMode="numeric"
       autoComplete="off"
-      className="field-input min-w-0 flex-1 px-1 text-right tabular"
+      className="field-input w-[clamp(6rem,31vw,8.5rem)] shrink-0 px-1 text-right tabular"
       value={String(value)}
       aria-invalid={invalidField === field}
       aria-describedby={invalidField === field ? 'dinner-input-error' : undefined}
@@ -125,8 +125,8 @@ export function DinnerCalculatorScreen() {
                 </p>
               </div>
               {DINNER_AMOUNTS.map(({ field, label }) => (
-                <div key={field} className="flex items-center gap-1">
-                  <label htmlFor={`dinner-${field}`} className="label shrink-0 whitespace-nowrap">{label}</label>
+                <div key={field} className="flex items-center gap-0.5">
+                  <label htmlFor={`dinner-${field}`} className="label w-[7.2em] shrink-0 whitespace-nowrap">{label}</label>
                   {numberInput(field, settings[field])}
                   <span className="hint shrink-0">원</span>
                 </div>
@@ -138,9 +138,9 @@ export function DinnerCalculatorScreen() {
               {DINNER_GROUPS.map(({ field, label }) => {
                 const count = settings[field];
                 return (
-                  <div key={field} className="flex items-center gap-1">
-                    <label htmlFor={`dinner-${field}`} className="label shrink-0 whitespace-nowrap">{label}</label>
-                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <div key={field} className="flex items-center gap-0.5">
+                    <label htmlFor={`dinner-${field}`} className="label w-[3.2em] shrink-0 whitespace-nowrap">{label}</label>
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
                         className="btn-secondary min-h-11 min-w-11 shrink-0 px-2"
@@ -166,9 +166,11 @@ export function DinnerCalculatorScreen() {
             </section>
 
             <section className="panel space-y-3" aria-labelledby="dinner-results">
-              <h2 id="dinner-results" className="text-sm font-bold">계산 결과</h2>
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 id="dinner-results" className="text-sm font-bold">계산 결과</h2>
+                <p className="hint">{result.unit}</p>
+              </div>
               <p className="tabular break-words text-sm font-semibold">{result.people}</p>
-              <p className="hint">{result.unit}</p>
               <p className="tabular text-xl font-bold">{result.total}</p>
               <p className="tabular break-words text-sm">{result.amounts}</p>
               <button type="button" className="btn-primary w-full" onClick={() => void copyReport()}>

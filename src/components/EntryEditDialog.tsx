@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toErrorMessage } from '../domain/errors';
 import { formatWon, parseMoneyInput } from '../domain/money';
 import type { EntryRecord } from '../domain/types';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Keypad } from './Keypad';
 import { Modal } from './Modal';
 
@@ -15,17 +16,41 @@ export function EntryEditDialog({ entry, onClose, onSave }: EntryEditDialogProps
   const [digits, setDigits] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [initialDigits, setInitialDigits] = useState('');
   const savingRef = useRef(false);
   const entryIdRef = useRef<string | null>(null);
+  const sessionRef = useRef<string | null>(null);
+  const entryId = entry?.id ?? null;
+  const entryAmount = entry?.amount;
 
   useEffect(() => {
-    if (entry) {
-      entryIdRef.current = entry.id;
-      setDigits(String(entry.amount));
-      setError(null);
-      setSaving(false);
+    if (!entryId || entryAmount === undefined) {
+      sessionRef.current = null;
+      entryIdRef.current = null;
+      return;
     }
-  }, [entry]);
+    if (sessionRef.current === entryId || savingRef.current) return;
+    sessionRef.current = entryId;
+    entryIdRef.current = entryId;
+    setDigits(String(entryAmount));
+    setInitialDigits(String(entryAmount));
+    setError(null);
+    setSaving(false);
+    savingRef.current = false;
+    setConfirmDiscard(false);
+  }, [entryId, entryAmount]);
+
+  const isDirty = digits !== initialDigits;
+
+  const requestClose = () => {
+    if (savingRef.current) return;
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  };
 
   const parsed = parseMoneyInput(digits);
 
@@ -49,7 +74,8 @@ export function EntryEditDialog({ entry, onClose, onSave }: EntryEditDialogProps
   };
 
   return (
-    <Modal open={entry !== null} title="사용금액 수정" onClose={saving ? () => undefined : onClose}>
+    <>
+    <Modal open={entry !== null} title="사용금액 수정" onClose={requestClose} closeOnBackdrop={false}>
       <label htmlFor="edit-entry-amount" className="label">
         사용금액
       </label>
@@ -92,7 +118,7 @@ export function EntryEditDialog({ entry, onClose, onSave }: EntryEditDialogProps
       </div>
 
       <div className="mt-4 flex gap-2">
-        <button type="button" className="btn-secondary flex-1" onClick={onClose} disabled={saving}>
+        <button type="button" className="btn-secondary flex-1" onClick={requestClose} disabled={saving}>
           취소
         </button>
         <button
@@ -105,5 +131,19 @@ export function EntryEditDialog({ entry, onClose, onSave }: EntryEditDialogProps
         </button>
       </div>
     </Modal>
+    <ConfirmDialog
+      open={confirmDiscard}
+      title="입력 내용을 버릴까요?"
+      description="수정 중인 사용금액이 사라집니다."
+      confirmLabel="버리기"
+      tone="danger"
+      busy={saving}
+      onConfirm={() => {
+        setConfirmDiscard(false);
+        onClose();
+      }}
+      onCancel={() => setConfirmDiscard(false)}
+    />
+    </>
   );
 }

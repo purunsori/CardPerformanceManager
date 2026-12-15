@@ -46,6 +46,20 @@ export function isDinnerSettings(value: unknown): value is DinnerSettings {
   );
 }
 
+/** 손상된 저장값은 필드별로 기본값으로 바꿔 앱이 중단되지 않게 한다. */
+export function normalizeDinnerSettings(value: unknown): DinnerSettings {
+  const source = typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+  return {
+    mealPrice: isDinnerNumber(source.mealPrice) ? source.mealPrice : 0,
+    teamFund: isDinnerNumber(source.teamFund) ? source.teamFund : 0,
+    teamMembers: isDinnerNumber(source.teamMembers) ? source.teamMembers : 0,
+    groupLeaders: isDinnerNumber(source.groupLeaders) ? source.groupLeaders : 0,
+    contractors: isDinnerNumber(source.contractors) ? source.contractors : 0,
+  };
+}
+
 const integerFormat = new Intl.NumberFormat('ko-KR');
 
 export function formatDinnerManwon(won: bigint): string {

@@ -1,5 +1,5 @@
 import type { Category } from './types';
-import { isValidRate, parseCardName, RATE_VALIDATION_MESSAGE } from './money';
+import { isValidAmount, isValidRate, parseCardName, RATE_VALIDATION_MESSAGE } from './money';
 
 export interface CardFormValues {
   name: string;
@@ -9,8 +9,6 @@ export interface CardFormValues {
 }
 
 export type CardFieldErrors = Partial<Record<'name' | 'rate' | 'target' | 'category', string>>;
-
-export const MAX_CARD_NAME_LENGTH = 30;
 
 export function validateCardValues(values: CardFormValues): CardFieldErrors {
   const errors: CardFieldErrors = {};
@@ -22,8 +20,8 @@ export function validateCardValues(values: CardFormValues): CardFieldErrors {
     errors.rate = RATE_VALIDATION_MESSAGE;
   }
 
-  if (!Number.isSafeInteger(values.target) || values.target <= 0) {
-    errors.target = '목표 실적은 1원 이상의 정수로 입력해 주세요.';
+  if (!isValidAmount(values.target)) {
+    errors.target = '목표 실적은 1원 이상 999,999,999원 이하의 정수로 입력해 주세요.';
   }
 
   if (values.category !== 'required' && values.category !== 'optional') {
@@ -31,8 +29,4 @@ export function validateCardValues(values: CardFormValues): CardFieldErrors {
   }
 
   return errors;
-}
-
-export function hasCardErrors(errors: CardFieldErrors): boolean {
-  return Object.keys(errors).length > 0;
 }

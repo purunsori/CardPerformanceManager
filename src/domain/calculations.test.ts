@@ -169,10 +169,15 @@ describe('computeTotals / progressPercent', () => {
     expect(totals.progress).toBe(100);
   });
 
-  it('표시용 퍼센트를 반올림하고 0~100으로 제한한다', () => {
+  it('표시용 퍼센트를 반올림하고 목표 미달성은 99%로 제한한다', () => {
     expect(progressPercent(66.6)).toBe(67);
+    expect(progressPercent(99.5)).toBe(99);
+    expect(progressPercent(99.99)).toBe(99);
+    expect(progressPercent(100)).toBe(100);
     expect(progressPercent(150)).toBe(100);
     expect(progressPercent(-5)).toBe(0);
     expect(progressPercent(Number.NaN)).toBe(0);
+    expect(summarizeCard(snapshot({ cardId: 'a', target: 100_000 }), [99_999]).completed).toBe(false);
+    expect(progressPercent(summarizeCard(snapshot({ cardId: 'a', target: 100_000 }), [99_999]).progress)).toBe(99);
   });
 });

@@ -121,10 +121,26 @@ test('카드 분류 색과 완료 상태를 양쪽 테마에서 구분하고 텍
           .toBeCloseTo(12.2 * scale);
         expect(badge).not.toBeNull();
         expect(line).not.toBeNull();
-        expect(line!.x).toBeGreaterThan(badge!.x + badge!.width);
-        expect(line!.y + line!.height / 2).toBeCloseTo(badge!.y + badge!.height / 2, 0);
-        const metadataHeight = await details.evaluate((element) => element.parentElement!.getBoundingClientRect().height);
-        expect(metadataHeight).toBeLessThan(badge!.height + 4 + line!.height);
+        const metadata = await details.evaluate((element) => {
+          const row = element.parentElement!;
+          const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+          const widths = [...row.children].map((child) => child.getBoundingClientRect().width);
+          return {
+            containerWidth: row.getBoundingClientRect().width,
+            naturalWidth: widths.reduce((sum, width) => sum + width, 0) + gap * Math.max(0, widths.length - 1),
+            height: row.getBoundingClientRect().height,
+          };
+        });
+        const sameLine =
+          line!.x > badge!.x + badge!.width &&
+          Math.abs(line!.y + line!.height / 2 - (badge!.y + badge!.height / 2)) < 2;
+        if (sameLine) {
+          expect(metadata.height).toBeLessThan(badge!.height + 4 + line!.height);
+        } else {
+          // 허용되는 줄바꿈은 실제 너비가 부족할 때만 발생해야 한다.
+          expect(metadata.naturalWidth).toBeGreaterThan(metadata.containerWidth + 0.5);
+          expect(metadata.height).toBeLessThan(badge!.height + line!.height + 12);
+        }
       }
       await expect(required.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.green);
       await expect(optional.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.orangeAccent);
@@ -181,6 +197,8 @@ test('전체 실적 금액은 원래 글자 크기를 유지하고 공간이 부
             const text = range.getBoundingClientRect();
             return {
               row: part.parentElement!.getBoundingClientRect().top,
+              itemWidth: part.parentElement!.getBoundingClientRect().width,
+              containerWidth: part.parentElement!.parentElement!.getBoundingClientRect().width,
               bottom: bounds.bottom,
               size: parseFloat(style.fontSize),
               weight: style.fontWeight,
@@ -206,8 +224,12 @@ test('전체 실적 금액은 원래 글자 크기를 유지하고 공간이 부
           }
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
           const rowCount = new Set(amounts.map(({ row }) => row)).size;
-          if (!largeAmounts) expect(rowCount).toBe(1);
-          else if (width === 320 && scale === 1.3) expect(rowCount).toBeGreaterThan(1);
+          if (!largeAmounts && width >= 360 && scale === 1) expect(rowCount).toBe(1);
+          if (rowCount > 1) {
+            // 허용되는 줄바꿈은 세 항목의 자연 너비가 실제로 부족할 때만 발생해야 한다.
+            const naturalTotal = amounts.reduce((sum, amount) => sum + amount.itemWidth, 0) + 16;
+            expect(naturalTotal).toBeGreaterThan((amounts[0]?.containerWidth ?? 0) + 0.5);
+          }
         }
       }
     }
@@ -492,7 +514,8 @@ test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async (
     buffer: Buffer.from(JSON.stringify(backup)),
   });
   const dialog = page.getByRole('dialog', { name: '백업으로 복원할까요?' });
-  await expect(dialog).toContainText('카드 1개, 월 1개, 사용 내역 0건');
+  await expect(dialog).toContainText('복원할 데이터: 카드 1개, 월 1개, 월별 카드 1개, 사용 내역 0건');
+  await expect(dialog).toContainText('현재 데이터: 카드 2개');
   await dialog.getByRole('button', { name: '복원' }).click();
   await expect(page.getByText(/복원 완료/)).toBeVisible();
 
@@ -540,6 +563,147 @@ test('설정 하단의 계산기 메뉴가 라이트·다크와 세 글자 크�
   await expect(page.getByRole('heading', { name: '팀 저녁식대 계산기', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: '뒤로 가기' }).click();
   await expect(extras).toBeVisible();
+});
+
+test('계산기 입력은 한 줄로 배치되고 결과 영역은 기존 스타일을 유지한다', async ({ page }) => {
+  await page.goto('./#/dinner-calculator');
+  await page.getByRole('textbox', { name: '1인당 저녁식대' }).fill('12000');
+  await page.getByRole('textbox', { name: '팀비' }).fill('100000');
+  await page.getByRole('textbox', { name: '팀원' }).fill('14');
+  await page.getByRole('textbox', { name: '그룹장' }).fill('1');
+  await page.getByRole('textbox', { name: '외주' }).fill('3');
+  await expect(page.getByText('입력값 자동 저장')).toBeVisible();
+
+  const amounts = page.getByRole('region', { name: '기본 금액' });
+  const counts = page.getByRole('region', { name: '구분별 인원' });
+  const results = page.getByRole('region', { name: '계산 결과' });
+  const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
+
+  for (const theme of ['라이트', '다크']) {
+    for (const [option, scale] of [['기본 100%', 1], ['크게 115%', 1.15], ['매우 크게 130%', 1.3]] as const) {
+      await page.goto('./#/settings');
+      await page.getByRole('radio', { name: theme, exact: true }).check();
+      await page.getByRole('radio', { name: option, exact: true }).check();
+      await page.goto('./#/dinner-calculator');
+
+      for (const width of [320, 360, 390, 412]) {
+        await page.setViewportSize({ width, height: 800 });
+
+        for (const [index, label] of ['1인당 저녁식대', '팀비'].entries()) {
+          const labelBox = await amounts.getByText(label, { exact: true }).boundingBox();
+          const input = amounts.getByRole('textbox', { name: label });
+          const inputBox = await input.boundingBox();
+          const unitBox = await amounts.getByText('원', { exact: true }).nth(index).boundingBox();
+          expect(labelBox).not.toBeNull();
+          expect(inputBox).not.toBeNull();
+          expect(unitBox).not.toBeNull();
+          expect(Math.abs(centerY(labelBox!) - centerY(inputBox!))).toBeLessThan(2);
+          expect(Math.abs(centerY(unitBox!) - centerY(inputBox!))).toBeLessThan(2);
+          expect(inputBox!.x - (labelBox!.x + labelBox!.width)).toBeGreaterThanOrEqual(-0.5);
+          expect(inputBox!.x - (labelBox!.x + labelBox!.width)).toBeLessThanOrEqual(12);
+          expect(unitBox!.x).toBeGreaterThanOrEqual(inputBox!.x + inputBox!.width - 0.5);
+          expect(inputBox!.height).toBeGreaterThanOrEqual(44);
+          expect(await input.evaluate((element) => getComputedStyle(element).textAlign)).toBe('right');
+          expect(await input.evaluate((element) => parseFloat(getComputedStyle(element).fontSize)))
+            .toBeCloseTo(18 * scale);
+          const fit = await input.evaluate((element) => {
+            const style = getComputedStyle(element);
+            const canvas = document.createElement('canvas').getContext('2d')!;
+            canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+            return {
+              textWidth: canvas.measureText((element as HTMLInputElement).value).width,
+              contentWidth: element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+            };
+          });
+          expect(fit.textWidth).toBeLessThanOrEqual(fit.contentWidth + 0.5);
+        }
+
+        for (const label of ['팀원', '그룹장', '외주']) {
+          const labelBox = await counts.getByText(label, { exact: true }).boundingBox();
+          const minus = counts.getByRole('button', { name: `${label} 인원 줄이기` });
+          const plus = counts.getByRole('button', { name: `${label} 인원 늘리기` });
+          const input = counts.getByRole('textbox', { name: label });
+          const minusBox = await minus.boundingBox();
+          const plusBox = await plus.boundingBox();
+          const inputBox = await input.boundingBox();
+          expect(labelBox).not.toBeNull();
+          expect(minusBox).not.toBeNull();
+          expect(plusBox).not.toBeNull();
+          expect(inputBox).not.toBeNull();
+          expect(Math.abs(centerY(labelBox!) - centerY(inputBox!))).toBeLessThan(2);
+          expect(Math.abs(centerY(minusBox!) - centerY(inputBox!))).toBeLessThan(2);
+          expect(Math.abs(centerY(plusBox!) - centerY(inputBox!))).toBeLessThan(2);
+          expect(minusBox!.x - (labelBox!.x + labelBox!.width)).toBeGreaterThanOrEqual(-0.5);
+          expect(minusBox!.x - (labelBox!.x + labelBox!.width)).toBeLessThanOrEqual(12);
+          expect(minusBox!.width).toBeGreaterThanOrEqual(44);
+          expect(plusBox!.width).toBeGreaterThanOrEqual(44);
+          expect(inputBox!.height).toBeGreaterThanOrEqual(44);
+          expect(await input.evaluate((element) => getComputedStyle(element).textAlign)).toBe('right');
+        }
+
+        await expect(results).toHaveClass('panel space-y-3');
+        await expect(results.getByRole('heading', { name: '계산 결과' })).toHaveClass('text-sm font-bold');
+        await expect(results.getByText('총 저녁 회식 금액: 316,000원', { exact: true }))
+          .toHaveClass('tabular text-xl font-bold');
+        const resultStyles = await results.evaluate((section) => [...section.children].map((element) => ({
+          text: element.textContent,
+          fontSize: parseFloat(getComputedStyle(element).fontSize),
+          fontWeight: getComputedStyle(element).fontWeight,
+        })));
+        expect(resultStyles[0]).toMatchObject({ fontWeight: '700' });
+        expect(resultStyles[0]!.fontSize).toBeCloseTo(14 * scale);
+        expect(resultStyles[1]).toMatchObject({ fontWeight: '600' });
+        expect(resultStyles[1]!.fontSize).toBeCloseTo(14 * scale);
+        expect(resultStyles[2]).toMatchObject({ fontWeight: '400' });
+        expect(resultStyles[2]!.fontSize).toBeCloseTo(12.2 * scale);
+        expect(resultStyles[3]).toMatchObject({ fontWeight: '700' });
+        expect(resultStyles[3]!.fontSize).toBeCloseTo(20 * scale);
+        expect(resultStyles[4]).toMatchObject({ fontWeight: '400' });
+        expect(resultStyles[4]!.fontSize).toBeCloseTo(14 * scale);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      }
+    }
+  }
+});
+
+test('계산기 9자리 금액과 최대 인원 입력이 레이아웃을 깨지 않는다', async ({ page }) => {
+  await page.goto('./#/dinner-calculator');
+  await page.getByRole('textbox', { name: '1인당 저녁식대' }).fill('123456789');
+  await page.getByRole('textbox', { name: '팀비' }).fill('999999999');
+  await page.getByRole('textbox', { name: '팀원' }).fill('9007199254740991');
+  await expect(page.getByText('입력값 자동 저장')).toBeVisible();
+
+  const measure = async (name: string) => page.getByRole('textbox', { name }).evaluate((element) => {
+    const style = getComputedStyle(element);
+    const canvas = document.createElement('canvas').getContext('2d')!;
+    canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return {
+      value: (element as HTMLInputElement).value,
+      textWidth: canvas.measureText((element as HTMLInputElement).value).width,
+      contentWidth: element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      height: element.getBoundingClientRect().height,
+    };
+  });
+
+  for (const [option, scale] of [['기본 100%', 1], ['크게 115%', 1.15], ['매우 크게 130%', 1.3]] as const) {
+    await page.goto('./#/settings');
+    await page.getByRole('radio', { name: option, exact: true }).check();
+    await page.goto('./#/dinner-calculator');
+    for (const width of [320, 360, 390, 412]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const name of ['1인당 저녁식대', '팀비', '팀원']) {
+        const fit = await measure(name);
+        expect(fit.height).toBeGreaterThanOrEqual(44);
+        expect(fit.value).not.toBe('');
+        if (name !== '팀원' && fit.textWidth > fit.contentWidth + 0.5) {
+          // 9자리 금액이 잘리는 경우는 가장 좁은 화면 또는 가장 큰 글자 크기뿐이다.
+          expect(width === 320 || scale === 1.3).toBe(true);
+        }
+        // 최대 인원(16자리)은 어떤 너비에서도 입력칸 내부 스크롤로 표시되며 레이아웃은 깨지지 않는다.
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+  }
 });
 
 test('팀 저녁식대는 월 변경과 독립적이며 오프라인에서 계산·복사·저장된다', async ({ page, context }) => {
@@ -777,16 +941,50 @@ test('서비스 워커가 새 버전으로 교체되어도 저장된 실적과 �
     await page.goto(new URL('#/settings', release).href);
     await page.getByRole('radiogroup', { name: '글자 크기' }).getByText('매우 크게', { exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-font-size', '130');
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-font-size', '130');
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
     await expect.poll(() => [...versions.values()]).toContain('activated');
     const initialVersions = new Set(versions.keys());
 
     updated = true;
+    const bundleBeforeUpdate = await page.locator('script[type=module][src]').getAttribute('src');
     await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
       await registration.update();
     });
-    await expect.poll(() => [...versions].filter(([id]) => !initialVersions.has(id)).map(([, status]) => status))
+    await expect.poll(() => page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      return Boolean(registration.waiting);
+    }), { timeout: 20_000 }).toBe(true);
+
+    const prompt = page.getByRole('region', { name: '앱 업데이트' });
+    // 글자 크기 라디오 입력에 포커스가 있는 동안에는 안내를 보류한다.
+    await page.getByRole('radio', { name: '매우 크게 130%', exact: true }).focus();
+    await page.waitForTimeout(1200);
+    await expect(prompt).toHaveCount(0);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(prompt).toBeVisible();
+
+    // 대화상자가 열려 있으면 안내를 보류한다.
+    await page.getByRole('button', { name: `새 달 시작 (${seoulMonthLabel(1)})` }).click();
+    const monthDialog = page.getByRole('dialog', { name: '새 달을 시작할까요?' });
+    await expect(monthDialog).toBeVisible();
+    await expect(prompt).toHaveCount(0);
+    await monthDialog.getByRole('button', { name: '취소' }).click();
+    await expect(prompt).toBeVisible();
+
+    // 나중에는 현재 버전을 유지하고, 앱 복귀 시 안내가 다시 나타난다.
+    await prompt.getByRole('button', { name: '나중에' }).click();
+    await expect(prompt).toHaveCount(0);
+    await expect(page.locator('script[type=module][src]')).toHaveAttribute('src', bundleBeforeUpdate!);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(prompt).toBeVisible();
+    await prompt.getByRole('button', { name: '지금 업데이트' }).click();
+    await expect.poll(() => [...versions].filter(([id]) => !initialVersions.has(id)).map(([, status]) => status), { timeout: 20_000 })
       .toContain('activated');
     await page.goto(release.href);
     await page.reload();

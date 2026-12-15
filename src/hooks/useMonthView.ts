@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { listAllCards } from '../db/cardsRepo';
 import { listMonthEntries } from '../db/entriesRepo';
 import { listMonthlyCards } from '../db/monthsRepo';
 import { buildMonthSummary, type MonthSummary } from '../domain/calculations';
@@ -32,10 +33,38 @@ export function useMonthView(month: string | null, refreshToken: number): MonthV
     setState((previous) => ({ ...previous, loading: true, error: null }));
     void (async () => {
       try {
-        const [snapshots, entries] = await Promise.all([
+        const [storedSnapshots, entries, cards] = await Promise.all([
           listMonthlyCards(month),
           listMonthEntries(month),
+          listAllCards(),
         ]);
+        const cardById = new Map(cards.map((card) => [card.id, card]));
+        const snapshots = storedSnapshots.map((snapshot) => ({
+          ...snapshot,
+          archivedAt: cardById.get(snapshot.cardId)?.archivedAt ?? snapshot.archivedAt ?? null,
+        }));
+        const snapshotCardIds = new Set(snapshots.map((snapshot) => snapshot.cardId));
+        let nextSortOrder =
+          snapshots.reduce((max, snapshot) => Math.max(max, snapshot.sortOrder), -1) + 1;
+        // 구버전에서 스냅샷이 제거된 카드의 기존 내역을 읽기 전용으로 복구한다.
+        for (const entry of entries) {
+          if (snapshotCardIds.has(entry.cardId)) continue;
+          snapshotCardIds.add(entry.cardId);
+          const card = cardById.get(entry.cardId);
+          if (!card) continue;
+          snapshots.push({
+            month,
+            cardId: card.id,
+            name: card.name,
+            rate: card.rate,
+            target: card.target,
+            category: card.category,
+            sortOrder: nextSortOrder++,
+            archivedAt: card.archivedAt,
+            createdAt: card.createdAt,
+            updatedAt: card.updatedAt,
+          });
+        }
         const summary = buildMonthSummary(snapshots, entries);
         if (!cancelled) {
           setState({ loading: false, data: { month, snapshots, entries, summary }, error: null });

@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { listActiveCards } from '../db/cardsRepo';
 import { createBackup, serializeBackup } from '../db/backup';
 import { db } from '../db/db';
-import { readActiveMonth } from '../db/metaRepo';
+import { hasRestoreSafetySnapshot } from '../db/backup';
+import { readActiveMonth, readLastBackupAt, writeLastBackupAt } from '../db/metaRepo';
 import { addMonths, isPastMonth, monthLabel, seoulMonthKey } from '../domain/month';
 import { resetAppDatabase, seedMonth } from '../test/fixtures';
 import { renderApp } from '../test/renderApp';
@@ -169,7 +170,9 @@ describe('설정 화면', () => {
 
     await user.click(screen.getByRole('button', { name: '백업 내려받기' }));
 
-    expect(await screen.findByText(/백업 파일을 내려받았습니다/)).toBeInTheDocument();
+    expect(await screen.findByText(/백업 파일 내보내기를 요청했습니다/)).toBeInTheDocument();
+    expect(screen.getByText(/다운로드 폴더에 파일이 저장됐는지 확인해 주세요/)).toBeInTheDocument();
+    expect(await readLastBackupAt(db)).not.toBeNull();
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(anchorClick).toHaveBeenCalled();
   });
@@ -233,16 +236,102 @@ describe('설정 화면', () => {
     await user.upload(input as HTMLInputElement, file);
 
     const dialog = await screen.findByRole('dialog', { name: '백업으로 복원할까요?' });
-    expect(dialog).toHaveTextContent('카드 1개, 월 1개, 사용 내역 1건');
+    expect(dialog).toHaveTextContent('현재 데이터: 카드 0개, 월 1개');
+    expect(dialog).toHaveTextContent('복원할 데이터: 카드 1개, 월 1개');
+    expect(dialog).toHaveTextContent('사용 내역 1건');
     await user.click(within(dialog).getByRole('button', { name: '복원' }));
 
     expect(await screen.findByText(/복원 완료/)).toBeInTheDocument();
     expect((await db.cards.toArray()).map((card) => card.name)).toEqual(['복원 카드']);
     expect(await db.entries.count()).toBe(1);
     expect(await readActiveMonth(db)).toBe(current);
+    expect(await hasRestoreSafetySnapshot(db)).toBe(true);
+
+    await user.click(await screen.findByRole('button', { name: '복원 직전 상태로 되돌리기' }));
+    const undoDialog = await screen.findByRole('dialog', { name: '복원 직전 상태로 되돌릴까요?' });
+    await user.click(within(undoDialog).getByRole('button', { name: '되돌리기' }));
+    expect(await screen.findByText(/복원 직전 상태로 되돌렸습니다/)).toBeInTheDocument();
+    expect(await db.cards.count()).toBe(0);
+    expect(await db.entries.count()).toBe(0);
+    expect(await hasRestoreSafetySnapshot(db)).toBe(false);
 
     const monthRows = await screen.findByText('현재 작업 월');
     expect(monthRows).toBeInTheDocument();
+  });
+
+  it('마지막 백업이 오래됐으면 권장 안내와 영구 저장 상태를 표시한다', async () => {
+    await writeLastBackupAt(new Date(Date.now() - 8 * 24 * 60 * 60 * 1000), db);
+    renderApp('/settings');
+    expect(await screen.findByText(/마지막 백업 내보내기 요청 이후 7일이 지났습니다/)).toBeInTheDocument();
+    expect(screen.getByText(/영구 저장소:/)).toBeInTheDocument();
+    expect(screen.getByText(/데이터 보존을 보장하지는 않습니다/)).toBeInTheDocument();
+  });
+
+  it('연속 복원 시 기존 안전 사본 확인 없이는 덮어쓰지 않는다', async () => {
+    await seedMonth({
+      month: current,
+      cards: [{ name: '연속 복원 카드', target: 100_000 }],
+    });
+    const backup = await createBackup(db, new Date());
+    const json = serializeBackup(backup);
+    await resetAppDatabase();
+
+    const user = userEvent.setup();
+    renderApp('/settings');
+    await screen.findByRole('heading', { level: 1, name: '설정' });
+    const upload = async () => {
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      await user.upload(input, new File([json], 'backup.json', { type: 'application/json' }));
+      return screen.findByRole('dialog', { name: '백업으로 복원할까요?' });
+    };
+
+    let dialog = await upload();
+    await user.click(within(dialog).getByRole('button', { name: '복원' }));
+    expect(await screen.findByText(/복원 완료/)).toBeInTheDocument();
+    expect(await hasRestoreSafetySnapshot(db)).toBe(true);
+
+    dialog = await upload();
+    expect(dialog).toHaveTextContent('기존 안전 사본은 새 사본으로 덮어씁니다');
+    const restoreButton = within(dialog).getByRole('button', { name: '복원' });
+    expect(restoreButton).toBeDisabled();
+    await user.click(within(dialog).getByRole('button', { name: '취소' }));
+    expect((await db.cards.toArray()).map((card) => card.name)).toEqual(['연속 복원 카드']);
+    expect(await hasRestoreSafetySnapshot(db)).toBe(true);
+
+    dialog = await upload();
+    await user.click(within(dialog).getByLabelText(/위 위험을 확인했습니다/));
+    await user.click(within(dialog).getByRole('button', { name: '복원' }));
+    expect(await screen.findByText(/복원 완료/)).toBeInTheDocument();
+    expect(await hasRestoreSafetySnapshot(db)).toBe(true);
+  });
+
+  it('손상된 현재 데이터는 위험 확인 후 정상 백업으로 복구한다', async () => {
+    await seedMonth({
+      month: current,
+      cards: [{ name: '복구 대상 카드', target: 100_000 }],
+    });
+    const backup = await createBackup(db, new Date());
+    const json = serializeBackup(backup);
+    const card = (await db.cards.toArray())[0]!;
+    await db.cards.put({ ...card, target: 0 });
+
+    const user = userEvent.setup();
+    renderApp('/settings');
+    expect(await screen.findByText(/현재 데이터 검증에 실패했습니다/)).toBeInTheDocument();
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, new File([json], 'backup.json', { type: 'application/json' }));
+    const dialog = await screen.findByRole('dialog', { name: '백업으로 복원할까요?' });
+    expect(dialog).toHaveTextContent('현재 데이터 검증 실패');
+    const restoreButton = within(dialog).getByRole('button', { name: '복원' });
+    expect(restoreButton).toBeDisabled();
+    await user.click(within(dialog).getByLabelText(/위 위험을 확인했습니다/));
+    await user.click(restoreButton);
+
+    expect(await screen.findByText(/손상된 이전 데이터는 원본 복구 사본으로/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '손상 데이터 원본 사본 내보내기' }))
+      .toBeInTheDocument();
+    expect((await db.cards.get(card.id))?.target).toBe(100_000);
   });
 
   it('등록된 카드가 없으면 순서 목록에 안내를 표시한다', async () => {

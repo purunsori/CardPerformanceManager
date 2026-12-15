@@ -1,3 +1,4 @@
+import { compareMonths, seoulMonthKey } from '../domain/month';
 import type { Category } from '../domain/types';
 
 export interface CategoryTheme {
@@ -32,3 +33,17 @@ export const CATEGORY_THEME: Record<Category, CategoryTheme> = {
 };
 
 export const COMPLETED_BADGE = 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200';
+
+/** 열람 중인 월과 실제 현재 월, 보관 월을 구분해 보관 카드 안내 문구를 만든다. */
+export function archivedCardNotice(month: string, archivedAt: string | null | undefined): string | null {
+  if (!archivedAt) return null;
+  const archivedMonth = seoulMonthKey(new Date(archivedAt));
+  const actualMonth = seoulMonthKey();
+  if (month === actualMonth && month === archivedMonth) {
+    return '이번 달 집계 포함 · 다음 달부터 제외';
+  }
+  if (compareMonths(month, actualMonth) < 0) {
+    return '과거 기록 · 해당 월 집계 포함';
+  }
+  return '보관됨 · 기존 내역만 표시';
+}

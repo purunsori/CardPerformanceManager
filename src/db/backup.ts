@@ -1,4 +1,8 @@
-import { DEFAULT_DINNER_SETTINGS, isDinnerSettings } from '../domain/dinnerCalculator';
+import {
+  DEFAULT_DINNER_SETTINGS,
+  isDinnerSettings,
+  normalizeDinnerSettings,
+} from '../domain/dinnerCalculator';
 import { AppError } from '../domain/errors';
 import { isValidAmount, isValidRate, RATE_VALIDATION_MESSAGE } from '../domain/money';
 import {
@@ -15,16 +19,62 @@ import type {
   MetaRecord,
   MonthRecord,
   MonthlyCardRecord,
+  BackupPayload,
   RecurringCompletionRecord,
   RecurringItemRecord,
+  RestoreRecoveryRecord,
+  RestoreSafetyRecord,
 } from '../domain/types';
 import { db, type AppDatabase } from './db';
-import { DINNER_SETTINGS_ID, readDinnerSettings } from './dinnerRepo';
-import { ACTIVE_MONTH_KEY } from './metaRepo';
+import { DINNER_SETTINGS_ID } from './dinnerRepo';
+import { ACTIVE_MONTH_KEY, LAST_BACKUP_AT_KEY } from './metaRepo';
 
 export const BACKUP_APP = 'CardPerformanceManager' as const;
 export const BACKUP_VERSION = 3;
 export const SUPPORTED_BACKUP_VERSIONS: readonly number[] = [1, 2, 3];
+/** 정상 백업을 막지 않으면서 손상·과대 파일의 파싱을 제한하는 상한(25MiB). */
+export const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
+export const RESTORE_SAFETY_ID = 'current';
+export const RESTORE_RECOVERY_ID = 'current';
+
+export interface RestoreBackupOptions {
+  /** 현재 데이터가 검증에 실패했을 때 원본 복구 사본을 남기고 정상 백업으로 복구한다. */
+  allowCorruptedCurrentRecovery?: boolean;
+  /** 기존 안전 사본을 새 안전 사본으로 덮어쓰는 것을 확인했다. */
+  overwriteSafetyConfirmed?: boolean;
+  /** 기존 원본 복구 사본을 새 사본으로 덮어쓰는 것을 확인했다. */
+  overwriteRecoveryConfirmed?: boolean;
+  /** 확인 시점의 안전 사본 지문. 트랜잭션 내 현재 사본과 다르면 오래된 확인으로 보고 중단한다. */
+  expectedSafetyFingerprint?: string | null;
+  /** 확인 시점의 원본 복구 사본 지문. */
+  expectedRecoveryFingerprint?: string | null;
+}
+
+export interface ValidateBackupOptions {
+  /** 내부 현재 DB 검증에는 파일 크기 상한을 적용하지 않는다. */
+  skipSizeLimit?: boolean;
+}
+
+/** 사본 내용 변경을 감지하기 위한 짧은 지문(보안용 해시는 아님). */
+export function fingerprintRestoreCopy(value: unknown): string {
+  let text = '';
+  try {
+    text = JSON.stringify(value) ?? '';
+  } catch {
+    text = String(value);
+  }
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${text.length}:${hash.toString(16)}`;
+}
+
+export interface CurrentBackupValidation {
+  ok: boolean;
+  errors: string[];
+}
 
 export interface RestoreSummary {
   cards: number;
@@ -34,6 +84,15 @@ export interface RestoreSummary {
   recurringItems: number;
   recurringCompletions: number;
   activeMonth: string;
+}
+
+export interface BackupRecordCounts {
+  cards: number;
+  months: number;
+  monthlyCards: number;
+  entries: number;
+  recurringItems: number;
+  recurringCompletions: number;
 }
 
 export type BackupValidationResult =
@@ -65,6 +124,17 @@ function isSortOrder(value: unknown): value is number {
 interface ValidationContext {
   errors: string[];
   warnings: string[];
+  sawUnknownField?: boolean;
+}
+
+function noteUnknownFields(
+  context: ValidationContext,
+  raw: Record<string, unknown>,
+  allowedFields: readonly string[],
+): void {
+  if (Object.keys(raw).some((key) => !allowedFields.includes(key))) {
+    context.sawUnknownField = true;
+  }
 }
 
 function pushError(context: ValidationContext, message: string): void {
@@ -77,6 +147,9 @@ function validateCard(raw: unknown, index: number, context: ValidationContext): 
     return false;
   }
   const label = `카드 ${index + 1}번`;
+  noteUnknownFields(context, raw, [
+    'id', 'name', 'rate', 'target', 'category', 'sortOrder', 'archivedAt', 'createdAt', 'updatedAt',
+  ]);
   let valid = true;
   if (!isNonEmptyString(raw.id)) {
     pushError(context, `${label}: id가 없습니다.`);
@@ -119,6 +192,7 @@ function validateMonth(raw: unknown, index: number, context: ValidationContext):
     return false;
   }
   const label = `월 ${index + 1}번`;
+  noteUnknownFields(context, raw, ['month', 'createdAt', 'source']);
   let valid = true;
   if (!isValidMonthKey(raw.month)) {
     pushError(context, `${label}: 월 형식이 올바르지 않습니다.`);
@@ -145,6 +219,9 @@ function validateMonthlyCard(
     return false;
   }
   const label = `월별 카드 ${index + 1}번`;
+  noteUnknownFields(context, raw, [
+    'month', 'cardId', 'name', 'rate', 'target', 'category', 'sortOrder', 'archivedAt', 'createdAt', 'updatedAt',
+  ]);
   let valid = true;
   if (!isValidMonthKey(raw.month)) {
     pushError(context, `${label}: 월 형식이 올바르지 않습니다.`);
@@ -174,6 +251,14 @@ function validateMonthlyCard(
     pushError(context, `${label}: 표시 순서가 올바르지 않습니다.`);
     valid = false;
   }
+  if (
+    raw.archivedAt !== undefined &&
+    raw.archivedAt !== null &&
+    !isIsoDateString(raw.archivedAt)
+  ) {
+    pushError(context, `${label}: 보관 시각이 올바르지 않습니다.`);
+    valid = false;
+  }
   if (!isIsoDateString(raw.createdAt) || !isIsoDateString(raw.updatedAt)) {
     pushError(context, `${label}: 등록/수정 시각이 올바르지 않습니다.`);
     valid = false;
@@ -187,6 +272,9 @@ function validateEntry(raw: unknown, index: number, context: ValidationContext):
     return false;
   }
   const label = `사용 내역 ${index + 1}번`;
+  noteUnknownFields(context, raw, [
+    'id', 'month', 'cardId', 'amount', 'source', 'recurringItemId', 'label', 'createdAt', 'updatedAt',
+  ]);
   let valid = true;
   if (!isNonEmptyString(raw.id)) {
     pushError(context, `${label}: id가 없습니다.`);
@@ -243,6 +331,9 @@ function validateRecurringItem(
     return false;
   }
   const label = `정기 결제 항목 ${index + 1}번`;
+  noteUnknownFields(context, raw, [
+    'id', 'cardId', 'name', 'amount', 'sortOrder', 'createdAt', 'updatedAt',
+  ]);
   let valid = true;
   if (!isNonEmptyString(raw.id)) {
     pushError(context, `${label}: id가 없습니다.`);
@@ -285,6 +376,10 @@ function validateRecurringCompletion(
     return false;
   }
   const label = `정기 결제 완료 이력 ${index + 1}번`;
+  noteUnknownFields(context, raw, [
+    'month', 'itemId', 'cardId', 'cardName', 'itemName', 'plannedAmount', 'amount', 'entryId',
+    'completedAt', 'updatedAt',
+  ]);
   let valid = true;
   if (!isValidMonthKey(raw.month)) {
     pushError(context, `${label}: 월 형식이 올바르지 않습니다.`);
@@ -339,6 +434,7 @@ function validateMeta(raw: unknown, context: ValidationContext): raw is MetaReco
       valid = false;
       return;
     }
+    noteUnknownFields(context, item, ['key', 'value']);
     if (seen.has(item.key)) {
       pushError(context, `설정 키가 중복되었습니다: ${item.key}`);
       valid = false;
@@ -352,15 +448,123 @@ function validateMeta(raw: unknown, context: ValidationContext): raw is MetaReco
   return valid;
 }
 
+function normalizeCard(raw: CardRecord): CardRecord {
+  return {
+    id: raw.id,
+    name: raw.name,
+    rate: raw.rate,
+    target: raw.target,
+    category: raw.category,
+    sortOrder: raw.sortOrder,
+    archivedAt: raw.archivedAt,
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+function normalizeMonth(raw: MonthRecord): MonthRecord {
+  return { month: raw.month, createdAt: raw.createdAt, source: raw.source };
+}
+
+function normalizeMonthlyCard(raw: MonthlyCardRecord): MonthlyCardRecord {
+  return {
+    month: raw.month,
+    cardId: raw.cardId,
+    name: raw.name,
+    rate: raw.rate,
+    target: raw.target,
+    category: raw.category,
+    sortOrder: raw.sortOrder,
+    ...(raw.archivedAt === undefined ? {} : { archivedAt: raw.archivedAt }),
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+function normalizeEntry(raw: EntryRecord): EntryRecord {
+  return {
+    id: raw.id,
+    month: raw.month,
+    cardId: raw.cardId,
+    amount: raw.amount,
+    ...(raw.source === undefined ? {} : { source: raw.source }),
+    ...(raw.recurringItemId === undefined ? {} : { recurringItemId: raw.recurringItemId }),
+    ...(raw.label === undefined ? {} : { label: raw.label }),
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+function normalizeRecurringItem(raw: RecurringItemRecord): RecurringItemRecord {
+  return {
+    id: raw.id,
+    cardId: raw.cardId,
+    name: raw.name,
+    amount: raw.amount,
+    sortOrder: raw.sortOrder,
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+function normalizeRecurringCompletion(raw: RecurringCompletionRecord): RecurringCompletionRecord {
+  return {
+    month: raw.month,
+    itemId: raw.itemId,
+    cardId: raw.cardId,
+    cardName: raw.cardName,
+    itemName: raw.itemName,
+    plannedAmount: raw.plannedAmount,
+    amount: raw.amount,
+    entryId: raw.entryId,
+    completedAt: raw.completedAt,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+function normalizeMeta(raw: MetaRecord): MetaRecord {
+  return { key: raw.key, value: raw.value };
+}
+
+function normalizeBackupData(
+  data: BackupPayload,
+  dinnerCalculator: BackupPayload['dinnerCalculator'],
+): BackupPayload {
+  return {
+    cards: data.cards.map(normalizeCard),
+    months: data.months.map(normalizeMonth),
+    monthlyCards: data.monthlyCards.map(normalizeMonthlyCard),
+    entries: data.entries.map(normalizeEntry),
+    recurringItems: data.recurringItems.map(normalizeRecurringItem),
+    recurringCompletions: data.recurringCompletions.map(normalizeRecurringCompletion),
+    dinnerCalculator: normalizeDinnerSettings(dinnerCalculator),
+    meta: data.meta.map(normalizeMeta),
+  };
+}
+
 /**
  * 백업 JSON을 검증한다.
  * 버전/필드/참조/중복/금액 합계를 확인하고, 문제가 있으면 아무 것도 수정하지 않는다.
  */
-export function validateBackup(raw: unknown): BackupValidationResult {
+export function validateBackup(
+  raw: unknown,
+  options: ValidateBackupOptions = {},
+): BackupValidationResult {
   const context: ValidationContext = { errors: [], warnings: [] };
 
   if (!isRecord(raw)) {
     return { ok: false, errors: ['백업 파일 형식이 아닙니다.'] };
+  }
+  noteUnknownFields(context, raw, ['app', 'version', 'exportedAt', 'data']);
+  if (!options.skipSizeLimit) {
+    try {
+      const serialized = JSON.stringify(raw);
+      if (typeof serialized === 'string' && new TextEncoder().encode(serialized).byteLength > MAX_BACKUP_BYTES) {
+        pushError(context, '백업 파일이 너무 큽니다. 파일 크기를 확인한 뒤 다시 시도해 주세요.');
+      }
+    } catch {
+      pushError(context, '백업 데이터를 읽을 수 없습니다.');
+    }
   }
   if (raw.app !== BACKUP_APP) {
     pushError(context, '이 앱에서 만든 백업 파일이 아닙니다.');
@@ -379,10 +583,19 @@ export function validateBackup(raw: unknown): BackupValidationResult {
     pushError(context, '백업 데이터가 없습니다.');
     return { ok: false, errors: context.errors };
   }
+  noteUnknownFields(context, raw.data, [
+    'cards', 'months', 'monthlyCards', 'entries', 'recurringItems', 'recurringCompletions',
+    'dinnerCalculator', 'meta',
+  ]);
 
   const {
     cards, months, monthlyCards, entries, meta, recurringItems, recurringCompletions, dinnerCalculator,
   } = raw.data;
+  if (isRecord(dinnerCalculator)) {
+    noteUnknownFields(context, dinnerCalculator, [
+      'mealPrice', 'teamFund', 'teamMembers', 'groupLeaders', 'contractors',
+    ]);
+  }
   const includesDinnerCalculator = raw.version === BACKUP_VERSION;
   const validDinnerSettings = isDinnerSettings(dinnerCalculator);
   if (includesDinnerCalculator && !validDinnerSettings) {
@@ -541,6 +754,27 @@ export function validateBackup(raw: unknown): BackupValidationResult {
   if (context.errors.length > 0) {
     return { ok: false, errors: context.errors };
   }
+  if (context.sawUnknownField) {
+    context.warnings.push('백업의 알 수 없는 필드는 복원에 사용하지 않습니다.');
+  }
+
+  const normalizedData = normalizeBackupData(
+    {
+      cards: cardList.slice() as CardRecord[],
+      months: monthList.slice() as MonthRecord[],
+      monthlyCards: monthlyCardList.slice() as MonthlyCardRecord[],
+      entries: entryList.slice() as EntryRecord[],
+      recurringItems: recurringItemList.slice() as RecurringItemRecord[],
+      recurringCompletions: recurringCompletionList.slice() as RecurringCompletionRecord[],
+      dinnerCalculator: includesDinnerCalculator && validDinnerSettings
+        ? dinnerCalculator
+        : { ...DEFAULT_DINNER_SETTINGS },
+      meta: (Array.isArray(meta) ? meta.slice() : []) as MetaRecord[],
+    },
+    includesDinnerCalculator && validDinnerSettings
+      ? dinnerCalculator
+      : { ...DEFAULT_DINNER_SETTINGS },
+  );
 
   return {
     ok: true,
@@ -550,43 +784,105 @@ export function validateBackup(raw: unknown): BackupValidationResult {
       app: BACKUP_APP,
       version: BACKUP_VERSION,
       exportedAt: raw.exportedAt as string,
-      data: {
-        cards: cardList.slice() as CardRecord[],
-        months: monthList.slice() as MonthRecord[],
-        monthlyCards: monthlyCardList.slice() as MonthlyCardRecord[],
-        entries: entryList.slice() as EntryRecord[],
-        recurringItems: recurringItemList.slice() as RecurringItemRecord[],
-        recurringCompletions: recurringCompletionList.slice() as RecurringCompletionRecord[],
-        dinnerCalculator: includesDinnerCalculator && validDinnerSettings
-          ? dinnerCalculator
-          : { ...DEFAULT_DINNER_SETTINGS },
-        meta: (Array.isArray(meta) ? meta.slice() : []) as MetaRecord[],
-      },
+      data: normalizedData,
     },
   };
+}
+
+function backupTables(database: AppDatabase) {
+  return [
+    database.cards,
+    database.months,
+    database.monthlyCards,
+    database.entries,
+    database.recurringItems,
+    database.recurringCompletions,
+    database.meta,
+    database.dinnerCalculator,
+  ];
+}
+
+/** 호출자가 시작한 트랜잭션 안에서 일관되게 현재 데이터를 읽는다. */
+async function readBackupPayload(
+  database: AppDatabase,
+  preserveRawDinner = false,
+): Promise<BackupPayload> {
+  const [
+    cards,
+    months,
+    monthlyCards,
+    entries,
+    recurringItems,
+    recurringCompletions,
+    meta,
+    dinnerRecord,
+  ] = await Promise.all([
+    database.cards.toArray(),
+    database.months.toArray(),
+    database.monthlyCards.toArray(),
+    database.entries.toArray(),
+    database.recurringItems.toArray(),
+    database.recurringCompletions.toArray(),
+    database.meta.toArray(),
+    database.dinnerCalculator.get(DINNER_SETTINGS_ID),
+  ]);
+
+  return {
+    cards,
+    months,
+    monthlyCards,
+    entries,
+    recurringItems,
+    recurringCompletions,
+    meta,
+    dinnerCalculator:
+      preserveRawDinner && dinnerRecord
+        ? (dinnerRecord.settings as BackupPayload['dinnerCalculator'])
+        : normalizeDinnerSettings(dinnerRecord?.settings),
+  };
+}
+
+export function countBackupRecords(data: BackupPayload): BackupRecordCounts {
+  return {
+    cards: data.cards.length,
+    months: data.months.length,
+    monthlyCards: data.monthlyCards.length,
+    entries: data.entries.length,
+    recurringItems: data.recurringItems.length,
+    recurringCompletions: data.recurringCompletions.length,
+  };
+}
+
+export async function getCurrentRecordCounts(
+  database: AppDatabase = db,
+): Promise<BackupRecordCounts> {
+  return database.transaction('r', backupTables(database), async () => {
+    const [cards, months, monthlyCards, entries, recurringItems, recurringCompletions] =
+      await Promise.all([
+        database.cards.count(),
+        database.months.count(),
+        database.monthlyCards.count(),
+        database.entries.count(),
+        database.recurringItems.count(),
+        database.recurringCompletions.count(),
+      ]);
+    return { cards, months, monthlyCards, entries, recurringItems, recurringCompletions };
+  });
 }
 
 export async function createBackup(
   database: AppDatabase = db,
   now: Date = new Date(),
 ): Promise<BackupFile> {
-  const [cards, months, monthlyCards, entries, recurringItems, recurringCompletions, meta, dinnerCalculator] =
-    await Promise.all([
-      database.cards.toArray(),
-      database.months.toArray(),
-      database.monthlyCards.toArray(),
-      database.entries.toArray(),
-      database.recurringItems.toArray(),
-      database.recurringCompletions.toArray(),
-      database.meta.toArray(),
-      readDinnerSettings(database),
-    ]);
+  const data = await database.transaction('r', backupTables(database), async () =>
+    readBackupPayload(database),
+  );
 
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
     exportedAt: now.toISOString(),
-    data: { cards, months, monthlyCards, entries, recurringItems, recurringCompletions, meta, dinnerCalculator },
+    data,
   };
 }
 
@@ -618,14 +914,142 @@ function resolveRestoredActiveMonth(backup: BackupFile, now: Date): string {
   return seoulMonthKey(now);
 }
 
+async function applyBackup(
+  database: AppDatabase,
+  backup: BackupFile,
+  activeMonth: string,
+  includesDinnerCalculator: boolean,
+): Promise<void> {
+  const currentLastBackup = await database.meta.get(LAST_BACKUP_AT_KEY);
+  const preservedLastBackup =
+    currentLastBackup &&
+    typeof currentLastBackup.value === 'string' &&
+    !Number.isNaN(Date.parse(currentLastBackup.value))
+      ? { key: LAST_BACKUP_AT_KEY, value: currentLastBackup.value }
+      : null;
+
+  await database.entries.clear();
+  await database.recurringCompletions.clear();
+  await database.recurringItems.clear();
+  await database.monthlyCards.clear();
+  await database.months.clear();
+  await database.cards.clear();
+  await database.meta.clear();
+
+  await database.cards.bulkAdd(backup.data.cards);
+  await database.months.bulkAdd(backup.data.months);
+  await database.monthlyCards.bulkAdd(backup.data.monthlyCards);
+  await database.entries.bulkAdd(backup.data.entries);
+  await database.recurringItems.bulkAdd(backup.data.recurringItems);
+  await database.recurringCompletions.bulkAdd(backup.data.recurringCompletions);
+
+  const otherMeta = backup.data.meta.filter(
+    (item) => item.key !== ACTIVE_MONTH_KEY && item.key !== LAST_BACKUP_AT_KEY,
+  );
+  await database.meta.bulkAdd([
+    ...otherMeta,
+    { key: ACTIVE_MONTH_KEY, value: activeMonth },
+    ...(preservedLastBackup ? [preservedLastBackup] : []),
+  ]);
+
+  if (includesDinnerCalculator) {
+    await database.dinnerCalculator.put({
+      id: DINNER_SETTINGS_ID,
+      settings: backup.data.dinnerCalculator,
+    });
+  }
+}
+
+function restoreSummary(backup: BackupFile, activeMonth: string): RestoreSummary {
+  return {
+    ...countBackupRecords(backup.data),
+    activeMonth,
+  };
+}
+
+export async function hasRestoreSafetySnapshot(database: AppDatabase = db): Promise<boolean> {
+  return Boolean(await database.restoreSafety.get(RESTORE_SAFETY_ID));
+}
+
+export async function getCurrentBackupValidation(
+  database: AppDatabase = db,
+): Promise<CurrentBackupValidation> {
+  return database.transaction('r', backupTables(database), async () => {
+    const payload = await readBackupPayload(database, true);
+    const validated = validateBackup(
+      {
+        app: BACKUP_APP,
+        version: BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        data: payload,
+      },
+      { skipSizeLimit: true },
+    );
+    return validated.ok
+      ? { ok: true, errors: [] }
+      : { ok: false, errors: validated.errors };
+  });
+}
+
+export async function hasRestoreRecoverySnapshot(database: AppDatabase = db): Promise<boolean> {
+  return Boolean(await database.restoreRecovery.get(RESTORE_RECOVERY_ID));
+}
+
+export async function getRestoreRecoverySnapshot(
+  database: AppDatabase = db,
+): Promise<RestoreRecoveryRecord | null> {
+  return (await database.restoreRecovery.get(RESTORE_RECOVERY_ID)) ?? null;
+}
+
+export function serializeRestoreRecoverySnapshot(record: RestoreRecoveryRecord): string {
+  return `${JSON.stringify(
+    {
+      app: 'CardPerformanceManagerRecovery',
+      version: 1,
+      exportedAt: record.createdAt,
+      data: record.backup,
+      validationErrors: record.validationErrors,
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+export function restoreRecoveryFileName(now: Date = new Date()): string {
+  return backupFileName(now).replace('backup', 'recovery');
+}
+
+export async function getRestoreSafetyRecord(
+  database: AppDatabase = db,
+): Promise<RestoreSafetyRecord | null> {
+  return (await database.restoreSafety.get(RESTORE_SAFETY_ID)) ?? null;
+}
+
+export async function getRestoreSafetySnapshot(
+  database: AppDatabase = db,
+): Promise<BackupFile | null> {
+  const record = await getRestoreSafetyRecord(database);
+  if (!record) return null;
+  const validated = validateBackup(record.backup);
+  if (!validated.ok) {
+    throw new AppError(
+      'INVALID_RESTORE_SAFETY_SNAPSHOT',
+      `복원 전 안전 사본을 검증할 수 없습니다. ${validated.errors.join('\n')}`,
+    );
+  }
+  return validated.value;
+}
+
 /**
- * 검증된 백업으로 전체 데이터를 단일 트랜잭션에서 교체한다.
- * 검증 실패 또는 저장 중 오류 발생 시 기존 데이터는 그대로 유지된다.
+ * 복원 전 안전 사본을 생성·검증한 뒤 검증된 백업으로 단일 트랜잭션에서 교체한다.
+ * 현재 데이터가 손상된 경우 명시적 확인이 있을 때만 원본을 별도 복구 사본으로 보존하고 복구한다.
+ * 안전·복구 사본 테이블은 삭제 대상에서 제외되며, 오류 시 전체 트랜잭션이 롤백된다.
  */
 export async function restoreBackup(
   raw: unknown,
   database: AppDatabase = db,
   now: Date = new Date(),
+  options: RestoreBackupOptions = {},
 ): Promise<RestoreSummary> {
   const result = validateBackup(raw);
   if (!result.ok) {
@@ -633,54 +1057,126 @@ export async function restoreBackup(
   }
   const backup = result.value;
   const activeMonth = resolveRestoredActiveMonth(backup, now);
+  const nowIso = now.toISOString();
 
   await database.transaction(
     'rw',
-    [
-      database.cards,
-      database.months,
-      database.monthlyCards,
-      database.entries,
-      database.recurringItems,
-      database.recurringCompletions,
-      database.meta,
-      database.dinnerCalculator,
-    ],
+    [...backupTables(database), database.restoreSafety, database.restoreRecovery],
     async () => {
-      await database.entries.clear();
-      await database.recurringCompletions.clear();
-      await database.recurringItems.clear();
-      await database.monthlyCards.clear();
-      await database.months.clear();
-      await database.cards.clear();
-      await database.meta.clear();
+      const current = await readBackupPayload(database, true);
+      const safetyResult = validateBackup(
+        {
+          app: BACKUP_APP,
+          version: BACKUP_VERSION,
+          exportedAt: nowIso,
+          data: current,
+        },
+        { skipSizeLimit: true },
+      );
 
-      await database.cards.bulkAdd(backup.data.cards);
-      await database.months.bulkAdd(backup.data.months);
-      await database.monthlyCards.bulkAdd(backup.data.monthlyCards);
-      await database.entries.bulkAdd(backup.data.entries);
-      await database.recurringItems.bulkAdd(backup.data.recurringItems);
-      await database.recurringCompletions.bulkAdd(backup.data.recurringCompletions);
+      const staleConfirmation = () =>
+        new AppError(
+          'STALE_RESTORE_CONFIRMATION',
+          '다른 탭에서 사본이 변경되었습니다. 복원 위험을 다시 확인해 주세요.',
+        );
 
-      const otherMeta = backup.data.meta.filter((item) => item.key !== ACTIVE_MONTH_KEY);
-      await database.meta.bulkAdd([...otherMeta, { key: ACTIVE_MONTH_KEY, value: activeMonth }]);
-
-      if (result.includesDinnerCalculator) {
-        await database.dinnerCalculator.put({
-          id: DINNER_SETTINGS_ID,
-          settings: backup.data.dinnerCalculator,
+      if (safetyResult.ok) {
+        const existingSafety = await database.restoreSafety.get(RESTORE_SAFETY_ID);
+        if (existingSafety) {
+          if (!options.overwriteSafetyConfirmed) {
+            throw new AppError(
+              'RESTORE_SAFETY_OVERWRITE_CONFIRMATION_REQUIRED',
+              '기존 복원 안전 사본이 있습니다. 덮어쓰기 전에 내보내거나 명시적으로 확인해 주세요.',
+            );
+          }
+          if (
+            options.expectedSafetyFingerprint !== undefined &&
+            options.expectedSafetyFingerprint !== fingerprintRestoreCopy(existingSafety.backup)
+          ) {
+            throw staleConfirmation();
+          }
+        } else if (
+          options.expectedSafetyFingerprint !== undefined &&
+          options.expectedSafetyFingerprint !== null
+        ) {
+          throw staleConfirmation();
+        }
+        await database.restoreSafety.put({
+          id: RESTORE_SAFETY_ID,
+          createdAt: nowIso,
+          backup: safetyResult.value,
+        });
+      } else {
+        if (!options.allowCorruptedCurrentRecovery) {
+          throw new AppError(
+            'CURRENT_DATA_CORRUPTED',
+            `현재 데이터 검증에 실패했습니다. 위험을 확인한 뒤 복구해야 합니다. ${safetyResult.errors.join('\n')}`,
+          );
+        }
+        const existingRecovery = await database.restoreRecovery.get(RESTORE_RECOVERY_ID);
+        if (existingRecovery) {
+          if (!options.overwriteRecoveryConfirmed) {
+            throw new AppError(
+              'RESTORE_RECOVERY_OVERWRITE_CONFIRMATION_REQUIRED',
+              '기존 손상 데이터 원본 복구 사본이 있습니다. 덮어쓰기 전에 내보내거나 명시적으로 확인해 주세요.',
+            );
+          }
+          if (
+            options.expectedRecoveryFingerprint !== undefined &&
+            options.expectedRecoveryFingerprint !== fingerprintRestoreCopy(existingRecovery.backup)
+          ) {
+            throw staleConfirmation();
+          }
+        } else if (
+          options.expectedRecoveryFingerprint !== undefined &&
+          options.expectedRecoveryFingerprint !== null
+        ) {
+          throw staleConfirmation();
+        }
+        // 정상 안전 사본은 손상 복구로 지우지 않고 독립적으로 보존한다.
+        await database.restoreRecovery.put({
+          id: RESTORE_RECOVERY_ID,
+          createdAt: nowIso,
+          backup: current,
+          validationErrors: safetyResult.errors,
         });
       }
+
+      await applyBackup(database, backup, activeMonth, result.includesDinnerCalculator);
     },
   );
 
-  return {
-    cards: backup.data.cards.length,
-    months: backup.data.months.length,
-    monthlyCards: backup.data.monthlyCards.length,
-    entries: backup.data.entries.length,
-    recurringItems: backup.data.recurringItems.length,
-    recurringCompletions: backup.data.recurringCompletions.length,
-    activeMonth,
-  };
+  return restoreSummary(backup, activeMonth);
+}
+
+/** 가장 최근 복원 직전 안전 사본으로 되돌리고 해당 사본을 소비한다. */
+export async function undoLastRestore(
+  database: AppDatabase = db,
+  now: Date = new Date(),
+): Promise<RestoreSummary> {
+  let summary: RestoreSummary | null = null;
+  await database.transaction(
+    'rw',
+    [...backupTables(database), database.restoreSafety],
+    async () => {
+      const record = await database.restoreSafety.get(RESTORE_SAFETY_ID);
+      if (!record) {
+        throw new AppError('NO_RESTORE_SAFETY_SNAPSHOT', '되돌릴 복원 전 안전 사본이 없습니다.');
+      }
+      const validated = validateBackup(record.backup);
+      if (!validated.ok) {
+        throw new AppError(
+          'INVALID_RESTORE_SAFETY_SNAPSHOT',
+          `복원 전 안전 사본을 검증할 수 없습니다. ${validated.errors.join('\n')}`,
+        );
+      }
+      const backup = validated.value;
+      const activeMonth = resolveRestoredActiveMonth(backup, now);
+      await applyBackup(database, backup, activeMonth, true);
+      await database.restoreSafety.delete(RESTORE_SAFETY_ID);
+      summary = restoreSummary(backup, activeMonth);
+    },
+  );
+  if (!summary) throw new AppError('NO_RESTORE_SAFETY_SNAPSHOT', '되돌릴 복원 전 안전 사본이 없습니다.');
+  return summary;
 }

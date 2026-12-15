@@ -3,6 +3,7 @@ import { toErrorMessage } from '../domain/errors';
 import { formatWon, parseMoneyInput } from '../domain/money';
 import { monthLabel } from '../domain/month';
 import type { RecurringItemRecord } from '../domain/types';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Modal } from './Modal';
 
 interface RecurringCompleteDialogProps {
@@ -28,18 +29,42 @@ export function RecurringCompleteDialog({
   const [digits, setDigits] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [initialDigits, setInitialDigits] = useState('');
   const savingRef = useRef(false);
   const itemIdRef = useRef<string | null>(null);
+  const sessionRef = useRef<string | null>(null);
+  const itemId = item?.id ?? null;
+  const plannedAmount = item?.amount;
 
   useEffect(() => {
-    if (item) {
-      itemIdRef.current = item.id;
-      setDigits(String(item.amount));
-      setError(null);
-      setSaving(false);
-      savingRef.current = false;
+    if (!itemId || plannedAmount === undefined) {
+      sessionRef.current = null;
+      itemIdRef.current = null;
+      return;
     }
-  }, [item, month]);
+    const sessionKey = `${itemId}:${month}`;
+    if (sessionRef.current === sessionKey || savingRef.current) return;
+    sessionRef.current = sessionKey;
+    itemIdRef.current = itemId;
+    setDigits(String(plannedAmount));
+    setInitialDigits(String(plannedAmount));
+    setError(null);
+    setSaving(false);
+    savingRef.current = false;
+    setConfirmDiscard(false);
+  }, [itemId, plannedAmount, month]);
+
+  const isDirty = digits !== initialDigits;
+
+  const requestClose = () => {
+    if (savingRef.current) return;
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  };
 
   const parsed = parseMoneyInput(digits);
 
@@ -63,10 +88,12 @@ export function RecurringCompleteDialog({
   };
 
   return (
+    <>
     <Modal
       open={item !== null}
       title="정기 결제 완료 처리"
-      onClose={saving ? () => undefined : onClose}
+      onClose={requestClose}
+      closeOnBackdrop={false}
     >
       {item ? (
         <>
@@ -132,7 +159,7 @@ export function RecurringCompleteDialog({
       ) : null}
 
       <div className="mt-4 flex gap-2">
-        <button type="button" className="btn-secondary flex-1" onClick={onClose} disabled={saving}>
+        <button type="button" className="btn-secondary flex-1" onClick={requestClose} disabled={saving}>
           취소
         </button>
         <button
@@ -145,5 +172,19 @@ export function RecurringCompleteDialog({
         </button>
       </div>
     </Modal>
+    <ConfirmDialog
+      open={confirmDiscard}
+      title="입력 내용을 버릴까요?"
+      description="실제 결제금액 입력 내용이 사라집니다."
+      confirmLabel="버리기"
+      tone="danger"
+      busy={saving}
+      onConfirm={() => {
+        setConfirmDiscard(false);
+        onClose();
+      }}
+      onCancel={() => setConfirmDiscard(false)}
+    />
+    </>
   );
 }

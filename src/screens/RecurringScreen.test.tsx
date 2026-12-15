@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { archiveCard } from '../db/cardsRepo';
+import { RecurringItemDialog } from '../components/RecurringItemDialog';
+import { archiveCard, listAllCards } from '../db/cardsRepo';
 import { db } from '../db/db';
 import { writeActiveMonth } from '../db/metaRepo';
 import { ensureMonth } from '../db/monthsRepo';
@@ -483,5 +484,79 @@ describe('정기 결제 항목 화면', () => {
     expect(screen.getByText('미완료')).toBeInTheDocument();
     const recurringSummary = screen.getByRole('region', { name: '정기 결제 요약' });
     expect(within(recurringSummary).getByText('0개')).toBeInTheDocument();
+  });
+
+  it('앱 복귀나 카드 목록 갱신으로 정기 결제 입력이 초기화되지 않는다', async () => {
+    await seedRecurring();
+    const user = userEvent.setup();
+    renderApp('/recurring');
+    await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' });
+    await user.click(await screen.findByRole('button', { name: '항목 추가' }));
+    const dialog = await screen.findByRole('dialog', { name: '정기 결제 항목 추가' });
+    const name = within(dialog).getByLabelText('결제 항목명');
+    const amount = within(dialog).getByLabelText('예정 결제금액');
+    await user.type(name, '입력 중 항목');
+    await user.type(amount, '12345');
+
+    fireEvent.mouseDown(dialog.parentElement!);
+    expect(dialog).toBeInTheDocument();
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(name).toHaveValue('입력 중 항목'));
+    expect(amount).toHaveValue('12345');
+
+    await user.click(within(dialog).getByRole('button', { name: '취소' }));
+    const discard = await screen.findByRole('dialog', { name: '입력 내용을 버릴까요?' });
+    await user.click(within(discard).getByRole('button', { name: '취소' }));
+    expect(await screen.findByRole('dialog', { name: '정기 결제 항목 추가' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: '취소' }));
+    await user.click(within(await screen.findByRole('dialog', { name: '입력 내용을 버릴까요?' }))
+      .getByRole('button', { name: '버리기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await listRecurringItems()).toHaveLength(1);
+  });
+
+  it('저장 중에는 중복 제출과 닫기를 막고 카드 배열이 바뀌어도 입력을 유지한다', async () => {
+    const { card } = await seedRecurring([]);
+    let resolveSubmit: (() => void) | undefined;
+    const onSubmit = vi.fn(() => new Promise<void>((resolve) => { resolveSubmit = resolve; }));
+    const cards = await listAllCards();
+    const user = userEvent.setup();
+    const view = render(
+      <RecurringItemDialog
+        open
+        mode="create"
+        initialItem={null}
+        activeCards={cards}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    const dialog = await screen.findByRole('dialog', { name: '정기 결제 항목 추가' });
+    const name = within(dialog).getByLabelText('결제 항목명');
+    const amount = within(dialog).getByLabelText('예정 결제금액');
+    await user.type(name, '중복 방지');
+    await user.type(amount, '10000');
+    view.rerender(
+      <RecurringItemDialog
+        open
+        mode="create"
+        initialItem={null}
+        activeCards={cards.map((item) => ({ ...item }))}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    expect(name).toHaveValue('중복 방지');
+    expect(amount).toHaveValue('10000');
+    expect(within(dialog).getByLabelText('결제 카드')).toHaveValue(card.id);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '추가' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장 중...' }));
+    fireEvent.mouseDown(dialog.parentElement!);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('dialog', { name: '정기 결제 항목 추가' })).toBeInTheDocument();
+    resolveSubmit?.();
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '추가' })).toBeEnabled());
+    view.unmount();
   });
 });

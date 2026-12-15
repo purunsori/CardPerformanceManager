@@ -105,14 +105,14 @@ describe('카드 등록/수정 화면', () => {
     await user.click(await screen.findByRole('button', { name: '카드 삭제' }));
 
     const dialog = await screen.findByRole('dialog', { name: '카드를 삭제할까요?' });
-    expect(dialog).toHaveTextContent('지난 달 기록과 사용 내역은 그대로 보존됩니다.');
+    expect(dialog).toHaveTextContent('이번 달과 지난 달 기록, 사용 내역은 그대로 보존됩니다.');
     await user.click(within(dialog).getByRole('button', { name: '삭제' }));
 
-    expect(await screen.findByText('이 달에 표시할 카드가 없습니다')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: '삭제 카드 상세 보기' })).toBeInTheDocument();
     const stored = await db.cards.get(card.id);
     expect(stored?.archivedAt).not.toBeNull();
     expect(await db.entries.count()).toBe(1);
-    expect(await db.monthlyCards.get([current, card.id])).toBeUndefined();
+    expect(await db.monthlyCards.get([current, card.id])).toBeDefined();
   });
 
   it('메인 화면이 아니라 상세 화면에서 금액을 입력하도록 안내한다', async () => {

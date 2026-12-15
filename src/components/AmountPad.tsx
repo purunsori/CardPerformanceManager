@@ -146,7 +146,7 @@ export function AmountPad({ onAdd, disabled = false }: AmountPadProps) {
         <Keypad onDigit={append} onBackspace={backspace} disabled={disabled || saving} />
       </div>
 
-      <button type="button" className="btn-primary mt-3 w-full" onClick={() => void submit()} disabled={!canSubmit}>
+      <button type="button" className="btn-primary mt-3 w-full" onClick={() => void submit()} disabled={!canSubmit} aria-busy={saving}>
         {saving ? '저장 중...' : '사용금액 추가'}
       </button>
 

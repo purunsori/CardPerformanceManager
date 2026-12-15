@@ -58,11 +58,6 @@ export function monthLabel(key: string): string {
   return `${year}년 ${month}월`;
 }
 
-export function shortMonthLabel(key: string): string {
-  const { year, month } = parseMonthKey(key);
-  return `${String(year).slice(2)}년 ${month}월`;
-}
-
 /** YYYY-MM 문자열은 사전순 비교가 곧 시간순 비교다. */
 export function compareMonths(a: string, b: string): number {
   if (a === b) return 0;

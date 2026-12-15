@@ -75,7 +75,15 @@ export async function addEntry(
   assertAmount(input.amount);
   const nowIso = now.toISOString();
 
-  return database.transaction('rw', [database.entries, database.monthlyCards], async () => {
+  return database.transaction(
+    'rw',
+    [database.entries, database.monthlyCards, database.cards],
+    async () => {
+    const card = await database.cards.get(input.cardId);
+    if (!card) throw new AppError('CARD_NOT_FOUND', '카드를 찾을 수 없습니다.');
+    if (card.archivedAt !== null) {
+      throw new AppError('CARD_ARCHIVED', '보관된 카드에는 새 사용 내역을 등록할 수 없습니다.');
+    }
     const snapshot = await database.monthlyCards.get([input.month, input.cardId]);
     if (!snapshot) {
       throw new AppError('CARD_NOT_IN_MONTH', '이 달에 등록된 카드가 아닙니다.');

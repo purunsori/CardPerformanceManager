@@ -4,6 +4,7 @@ import { toErrorMessage } from '../domain/errors';
 import { formatWon, parseMoneyInput } from '../domain/money';
 import { parseRecurringItemName, RECURRING_NAME_MAX_LENGTH } from '../domain/recurring';
 import type { CardRecord, RecurringItemRecord } from '../domain/types';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Modal } from './Modal';
 
 interface RecurringItemDialogProps {
@@ -31,25 +32,51 @@ export function RecurringItemDialog({
   const [digits, setDigits] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [initialValues, setInitialValues] = useState({ cardId: '', name: '', digits: '' });
   const savingRef = useRef(false);
+  const sessionRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      sessionRef.current = null;
+      return;
+    }
+    const sessionKey = `${mode}:${initialItem?.id ?? 'create'}`;
+    if (sessionRef.current === sessionKey || savingRef.current) return;
+    sessionRef.current = sessionKey;
     const hasOriginalCard =
       initialItem !== null && activeCards.some((card) => card.id === initialItem.cardId);
-    setCardId(
-      initialItem
+    const nextValues = {
+      cardId: initialItem
         ? hasOriginalCard
           ? initialItem.cardId
           : ''
         : (activeCards[0]?.id ?? ''),
-    );
-    setName(initialItem?.name ?? '');
-    setDigits(initialItem ? String(initialItem.amount) : '');
+      name: initialItem?.name ?? '',
+      digits: initialItem ? String(initialItem.amount) : '',
+    };
+    setCardId(nextValues.cardId);
+    setName(nextValues.name);
+    setDigits(nextValues.digits);
+    setInitialValues(nextValues);
     setError(null);
     setSaving(false);
     savingRef.current = false;
-  }, [open, initialItem, activeCards]);
+    setConfirmDiscard(false);
+  }, [open, mode, initialItem, activeCards]);
+
+  const isDirty =
+    cardId !== initialValues.cardId || name !== initialValues.name || digits !== initialValues.digits;
+
+  const requestClose = () => {
+    if (savingRef.current) return;
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  };
 
   const parsedAmount = parseMoneyInput(digits);
   const originalCardArchived =
@@ -87,7 +114,8 @@ export function RecurringItemDialog({
   const title = mode === 'create' ? '정기 결제 항목 추가' : '정기 결제 항목 수정';
 
   return (
-    <Modal open={open} title={title} onClose={saving ? () => undefined : onClose}>
+    <>
+    <Modal open={open} title={title} onClose={requestClose} closeOnBackdrop={false}>
       {activeCards.length === 0 ? (
         <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100">
           활성 카드가 없습니다. 카드를 먼저 등록해 주세요.
@@ -185,7 +213,7 @@ export function RecurringItemDialog({
       ) : null}
 
       <div className="mt-4 flex gap-2">
-        <button type="button" className="btn-secondary flex-1" onClick={onClose} disabled={saving}>
+        <button type="button" className="btn-secondary flex-1" onClick={requestClose} disabled={saving}>
           취소
         </button>
         <button
@@ -198,5 +226,19 @@ export function RecurringItemDialog({
         </button>
       </div>
     </Modal>
+    <ConfirmDialog
+      open={confirmDiscard}
+      title="입력 내용을 버릴까요?"
+      description="입력 중인 정기 결제 항목 내용이 사라집니다."
+      confirmLabel="버리기"
+      tone="danger"
+      busy={saving}
+      onConfirm={() => {
+        setConfirmDiscard(false);
+        onClose();
+      }}
+      onCancel={() => setConfirmDiscard(false)}
+    />
+    </>
   );
 }

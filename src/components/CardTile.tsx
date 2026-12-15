@@ -3,12 +3,13 @@ import type { CardSummary } from '../domain/calculations';
 import { progressPercent } from '../domain/calculations';
 import { formatWon } from '../domain/money';
 import { CATEGORY_LABELS } from '../domain/types';
-import { CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
+import { archivedCardNotice, CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
 import { ChevronRightIcon } from './Icons';
 import { ProgressBar } from './ProgressBar';
 
 export function CardTile({ card, month }: { card: CardSummary; month: string }) {
   const theme = CATEGORY_THEME[card.category];
+  const archivedNotice = card.archived ? archivedCardNotice(month, card.archivedAt) : null;
 
   return (
     <Link
@@ -23,6 +24,11 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
       <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <span className={`badge px-1.5 ${theme.badge}`}>{CATEGORY_LABELS[card.category]} 카드</span>
         <p className="hint">할인율 {card.rate}% · 내역 {card.entryCount}건</p>
+        {archivedNotice ? (
+          <span className="badge bg-white/80 text-slate-800 dark:bg-slate-950/70 dark:text-slate-100">
+            {archivedNotice}
+          </span>
+        ) : null}
         {card.completed ? (
           <span className={`badge py-0 ${COMPLETED_BADGE}`}>완료</span>
         ) : null}

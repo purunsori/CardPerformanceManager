@@ -17,6 +17,8 @@ export async function resetAppDatabase(): Promise<void> {
       db.recurringItems,
       db.recurringCompletions,
       db.dinnerCalculator,
+      db.restoreSafety,
+      db.restoreRecovery,
     ],
     async () => {
       await Promise.all([
@@ -28,6 +30,8 @@ export async function resetAppDatabase(): Promise<void> {
         db.recurringItems.clear(),
         db.recurringCompletions.clear(),
         db.dinnerCalculator.clear(),
+        db.restoreSafety.clear(),
+        db.restoreRecovery.clear(),
       ]);
     },
   );

@@ -1,6 +1,7 @@
 import { Link, Route, Routes } from 'react-router-dom';
 import { CardDetailScreen } from '../screens/CardDetailScreen';
 import { CardFormScreen } from '../screens/CardFormScreen';
+import { DinnerCalculatorScreen } from '../screens/DinnerCalculatorScreen';
 import { MainScreen } from '../screens/MainScreen';
 import { RecurringScreen } from '../screens/RecurringScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
@@ -27,6 +28,7 @@ export function AppRoutes() {
       <Route path="/cards/:cardId" element={<CardDetailScreen />} />
       <Route path="/cards/:cardId/edit" element={<CardFormScreen mode="edit" />} />
       <Route path="/recurring" element={<RecurringScreen />} />
+      <Route path="/dinner-calculator" element={<DinnerCalculatorScreen />} />
       <Route path="/settings" element={<SettingsScreen />} />
       <Route path="*" element={<NotFoundScreen />} />
     </Routes>

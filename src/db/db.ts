@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import type { DinnerSettings } from '../domain/dinnerCalculator';
 import type {
   CardRecord,
   EntryRecord,
@@ -24,6 +25,7 @@ export class AppDatabase extends Dexie {
   meta!: Table<MetaRecord, string>;
   recurringItems!: Table<RecurringItemRecord, string>;
   recurringCompletions!: Table<RecurringCompletionRecord, [string, string]>;
+  dinnerCalculator!: Table<{ id: string; settings: DinnerSettings }, string>;
 
   constructor(name: string = DB_NAME) {
     super(name);
@@ -44,6 +46,7 @@ export class AppDatabase extends Dexie {
       recurringItems: 'id, cardId, sortOrder, createdAt',
       recurringCompletions: '[month+itemId], month, itemId, entryId, cardId',
     });
+    this.version(3).stores({ dinnerCalculator: 'id' });
   }
 }
 

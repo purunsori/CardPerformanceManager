@@ -1,5 +1,10 @@
 # 데이터
 
+## 팀 저녁식대 계산기 및 스키마 v3
+
+- `dinnerCalculator` 테이블에 `current` 키로 단가(`mealPrice`), 팀비(`teamFund`), 팀원(`teamMembers`), 그룹장(`groupLeaders`), 외주(`contractors`) 인원을 한 레코드로 저장한다. 처음에는 모두 0이며 월·카드·정기 결제와 참조 관계가 없다.
+- v3에서 추가하는 테이블은 기존 v1·v2 데이터에 영향을 주지 않는다. 백업 v3의 `data.dinnerCalculator`에는 마지막 입력 다섯 값을 포함한다. 복원 시 모든 값이 0 이상의 안전한 정수인지 확인하고, 카드 데이터와 같은 트랜잭션에서 저장한다. 계산기 값이 없는 v1·v2 백업은 현재 계산기 입력값을 유지한다.
+
 ## 정기 결제 및 스키마 v2
 
 - `recurringItems`: `id` 기본 키, `cardId`, `name`, `amount`(예정 금액), `sortOrder`, 생성·수정 시각. 항목은 월에 종속되지 않는다.

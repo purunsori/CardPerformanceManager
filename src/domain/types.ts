@@ -1,3 +1,5 @@
+import type { DinnerSettings } from './dinnerCalculator';
+
 export type Category = 'required' | 'optional';
 
 export const CATEGORIES: readonly Category[] = ['required', 'optional'];
@@ -104,6 +106,7 @@ export interface BackupPayload {
   entries: EntryRecord[];
   recurringItems: RecurringItemRecord[];
   recurringCompletions: RecurringCompletionRecord[];
+  dinnerCalculator: DinnerSettings;
   meta: MetaRecord[];
 }
 

@@ -218,7 +218,11 @@ export function SettingsScreen() {
     } = result.value.data;
     setPendingRestore({
       raw: parsed,
-      summary: `카드 ${backupCards.length}개, 월 ${backupMonths.length}개, 사용 내역 ${backupEntries.length}건, 정기 결제 항목 ${backupRecurringItems.length}개, 정기 결제 완료 ${backupRecurringCompletions.length}건`,
+      summary: `카드 ${backupCards.length}개, 월 ${backupMonths.length}개, 사용 내역 ${backupEntries.length}건, 정기 결제 항목 ${backupRecurringItems.length}개, 정기 결제 완료 ${backupRecurringCompletions.length}건\n${
+        result.includesDinnerCalculator
+          ? '팀 저녁식대 계산기의 마지막 입력값도 복원합니다.'
+          : '이 백업에는 팀 저녁식대 계산기 기록이 없어 현재 입력값을 유지합니다.'
+      }`,
     });
   };
 
@@ -502,7 +506,7 @@ export function SettingsScreen() {
         title="백업으로 복원할까요?"
         description={
           pendingRestore
-            ? `현재 저장된 모든 데이터를 백업 내용으로 교체합니다.\n${pendingRestore.summary}\n복원 전 데이터는 자동으로 보관되지 않으므로 필요한 경우 먼저 백업해 주세요.`
+            ? `아래 데이터를 백업 내용으로 교체합니다.\n${pendingRestore.summary}\n복원 전 데이터는 자동으로 보관되지 않으므로 필요한 경우 먼저 백업해 주세요.`
             : ''
         }
         confirmLabel="복원"

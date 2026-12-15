@@ -238,6 +238,10 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
 test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async ({ page }) => {
   await createCard(page, '백업 카드', '50000');
 
+  await page.goto('./#/dinner-calculator');
+  await page.getByRole('textbox', { name: '팀비' }).fill('25000');
+  await expect(page.getByText('입력값 자동 저장')).toBeVisible();
+
   await page.goto('./#/settings');
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: '백업 내려받기' }).click();
@@ -251,11 +255,12 @@ test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async (
   const backup = JSON.parse(await readFile(path as string, 'utf8')) as {
     app: string;
     version: number;
-    data: { cards: { name: string }[] };
+    data: { cards: { name: string }[]; dinnerCalculator: { teamFund: number } };
   };
   expect(backup.app).toBe('CardPerformanceManager');
-  expect(backup.version).toBe(2);
+  expect(backup.version).toBe(3);
   expect(backup.data.cards.map((card) => card.name)).toEqual(['백업 카드']);
+  expect(backup.data.dinnerCalculator.teamFund).toBe(25000);
 
   // 카드를 하나 더 만든 뒤 백업으로 되돌린다.
   await page.goto('./#/cards/new');
@@ -266,6 +271,10 @@ test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async (
   await expect(
     page.getByRole('heading', { level: 1, name: '복원 후 사라질 카드' }),
   ).toBeVisible();
+
+  await page.goto('./#/dinner-calculator');
+  await page.getByRole('textbox', { name: '팀비' }).fill('50000');
+  await expect(page.getByText('입력값 자동 저장')).toBeVisible();
 
   await page.goto('./#/settings');
   await page.getByLabel('복원할 백업 파일 선택').setInputFiles({
@@ -281,6 +290,54 @@ test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async (
   await page.goto('./');
   await expect(page.getByRole('link', { name: '백업 카드 상세 보기' })).toBeVisible();
   await expect(page.getByText('복원 후 사라질 카드')).toHaveCount(0);
+  await page.getByRole('link', { name: '팀 저녁식대 계산기' }).click();
+  await expect(page.getByRole('textbox', { name: '팀비' })).toHaveValue('25000');
+});
+
+test('팀 저녁식대는 월 변경과 독립적이며 오프라인에서 계산·복사·저장된다', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('./');
+  const menu = page.getByRole('link', { name: '팀 저녁식대 계산기' });
+  await menu.click();
+  await expect(page.getByRole('heading', { level: 1, name: '팀 저녁식대 계산기' })).toBeVisible();
+  await page.getByRole('textbox', { name: '1인당 저녁식대' }).fill('12000');
+  await page.getByRole('textbox', { name: '팀비' }).fill('100000');
+  await page.getByRole('textbox', { name: '팀원' }).fill('14');
+  await page.getByRole('button', { name: '그룹장 인원 늘리기' }).click();
+  await expect(page.getByText('입력값 자동 저장')).toBeVisible();
+
+  await page.goto('./#/settings');
+  await page.getByRole('button', { name: `새 달 시작 (${seoulMonthLabel(1)})` }).click();
+  await page.getByRole('dialog', { name: '새 달을 시작할까요?' }).getByRole('button', { name: '시작' }).click();
+  await expect(page.getByText(`${seoulMonthLabel(1)}을 시작했습니다.`)).toBeVisible();
+  await page.goto('./');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel(1));
+  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('0원');
+  await menu.click();
+  await expect(page.getByRole('textbox', { name: '팀원' })).toHaveValue('14');
+  await expect(page.getByRole('textbox', { name: '그룹장' })).toHaveValue('1');
+  await expect(page.getByRole('textbox', { name: '1인당 저녁식대' })).toHaveValue('12000');
+  await expect(page.getByRole('textbox', { name: '팀비' })).toHaveValue('100000');
+
+  await page.waitForFunction(async () => (await navigator.serviceWorker.ready).active !== null);
+  await page.reload();
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByRole('textbox', { name: '외주' }).fill('3');
+  const expected = '총 18명 (21.6) / 팀원 14명 (16.8) + 그룹장 1명 (1.2) + 외주 3명 (3.6)';
+  await expect(page.getByText(expected, { exact: true })).toBeVisible();
+  await expect(page.getByText('총 저녁 회식 금액: 316,000원')).toBeVisible();
+  await page.getByRole('button', { name: '보고용 텍스트 복사' }).click();
+  await expect(page.getByText('보고용 텍스트를 복사했습니다.')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(expected);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await expect(page.getByText('입력값 자동 저장')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: '외주' })).toHaveValue('3');
+  await page.getByRole('button', { name: '인원수 초기화' }).click();
+  await expect(page.getByText('총 저녁 회식 금액: 100,000원')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '1인당 저녁식대' })).toHaveValue('12000');
 });
 
 test('서비스 워커 등록 후 오프라인에서도 저장된 데이터와 함께 앱이 열린다', async ({

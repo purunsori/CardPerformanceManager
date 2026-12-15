@@ -1,6 +1,7 @@
 import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, seoulMonthKey } from '../domain/month';
+import { DEFAULT_DINNER_SETTINGS } from '../domain/dinnerCalculator';
 import type { BackupFile } from '../domain/types';
 import {
   backupFileName,
@@ -11,6 +12,7 @@ import {
 } from './backup';
 import { createCard } from './cardsRepo';
 import { AppDatabase } from './db';
+import { readDinnerSettings, saveDinnerChanges } from './dinnerRepo';
 import { addEntry } from './entriesRepo';
 import { readActiveMonth, writeActiveMonth } from './metaRepo';
 import { ensureMonth, listMonthlyCards } from './monthsRepo';
@@ -45,6 +47,7 @@ async function normalize(database: AppDatabase) {
       backup.data.recurringCompletions,
       (item) => `${item.month}/${item.itemId}`,
     ),
+    dinnerCalculator: backup.data.dinnerCalculator,
   };
 }
 
@@ -94,8 +97,14 @@ afterEach(async () => {
   await targetDb.delete();
 });
 
-it('IndexedDB v1을 v2로 올려도 기존 카드, 월, 사용 내역, 설정이 보존된다', async () => {
-  await seed(sourceDb);
+it.each([1, 2])('IndexedDB v%i를 v3으로 올려도 기존 데이터가 보존된다', async (version) => {
+  const { cardAId } = await seed(sourceDb);
+  if (version === 2) {
+    const item = await createRecurringItem(
+      { cardId: cardAId, name: '테스트 정기 결제', amount: 5_000 }, { now }, sourceDb,
+    );
+    await completeRecurringItem({ month: current, itemId: item.id, amount: 5_000 }, { now }, sourceDb);
+  }
   const { data } = await createBackup(sourceDb, now);
   const legacy = new Dexie(targetDb.name);
   legacy.version(1).stores({
@@ -105,6 +114,13 @@ it('IndexedDB v1을 v2로 올려도 기존 카드, 월, 사용 내역, 설정이
     entries: 'id, month, [month+cardId], cardId, createdAt',
     meta: 'key',
   });
+  if (version === 2) {
+    legacy.version(2).stores({
+      entries: 'id, month, [month+cardId], cardId, createdAt, recurringItemId',
+      recurringItems: 'id, cardId, sortOrder, createdAt',
+      recurringCompletions: '[month+itemId], month, itemId, entryId, cardId',
+    });
+  }
   try {
     await legacy.open();
     await legacy.table('cards').bulkAdd(data.cards);
@@ -112,6 +128,10 @@ it('IndexedDB v1을 v2로 올려도 기존 카드, 월, 사용 내역, 설정이
     await legacy.table('monthlyCards').bulkAdd(data.monthlyCards);
     await legacy.table('entries').bulkAdd(data.entries);
     await legacy.table('meta').bulkAdd(data.meta);
+    if (version === 2) {
+      await legacy.table('recurringItems').bulkAdd(data.recurringItems);
+      await legacy.table('recurringCompletions').bulkAdd(data.recurringCompletions);
+    }
   } finally {
     legacy.close();
   }
@@ -125,7 +145,7 @@ describe('백업 생성/직렬화', () => {
     const backup = await createBackup(sourceDb, now);
 
     expect(backup.app).toBe('CardPerformanceManager');
-    expect(backup.version).toBe(2);
+    expect(backup.version).toBe(3);
     expect(backup.exportedAt).toBe(nowIso);
     expect(backup.data.cards).toHaveLength(2);
     expect(backup.data.months.map((month) => month.month)).toEqual([previous, current]);
@@ -134,6 +154,7 @@ describe('백업 생성/직렬화', () => {
     expect(backup.data.entries).toHaveLength(3);
     expect(backup.data.recurringItems).toEqual([]);
     expect(backup.data.recurringCompletions).toEqual([]);
+    expect(backup.data.dinnerCalculator).toEqual(DEFAULT_DINNER_SETTINGS);
 
     const parsed = JSON.parse(serializeBackup(backup)) as BackupFile;
     expect(parsed).toEqual(backup);
@@ -199,7 +220,7 @@ describe('백업 왕복 복원', () => {
     );
 
     const backup = await createBackup(sourceDb, now);
-    expect(backup.version).toBe(2);
+    expect(backup.version).toBe(3);
     expect(backup.data.recurringItems).toHaveLength(1);
     expect(backup.data.recurringCompletions).toHaveLength(1);
     expect(validateBackup(clone(backup)).ok).toBe(true);
@@ -219,12 +240,13 @@ describe('백업 왕복 복원', () => {
     const legacyData = legacy.data as Partial<BackupFile['data']>;
     delete legacyData.recurringItems;
     delete legacyData.recurringCompletions;
+    delete legacyData.dinnerCalculator;
     legacy.version = 1;
 
     const validated = validateBackup(legacy);
     expect(validated.ok).toBe(true);
     if (validated.ok) {
-      expect(validated.value.version).toBe(2);
+      expect(validated.value.version).toBe(3);
       expect(validated.value.data.recurringItems).toEqual([]);
       expect(validated.value.data.recurringCompletions).toEqual([]);
     }
@@ -233,6 +255,47 @@ describe('백업 왕복 복원', () => {
     expect(summary).toMatchObject({ entries: 3, recurringItems: 0, recurringCompletions: 0 });
     expect(await normalize(targetDb)).toEqual(await normalize(sourceDb));
     expect(await listRecurringItems(targetDb)).toEqual([]);
+  });
+
+  it('v3 백업은 계산기 입력값을 복원하고 v1·v2 백업은 기존 입력값을 보존한다', async () => {
+    await seed(sourceDb);
+    const saved = {
+      mealPrice: 12_000, teamFund: 100_000, teamMembers: 14, groupLeaders: 1, contractors: 3,
+    };
+    await saveDinnerChanges(saved, sourceDb);
+    await saveDinnerChanges({ mealPrice: 500 }, targetDb);
+    const backup = await createBackup(sourceDb, now);
+    expect(backup.data.dinnerCalculator).toEqual(saved);
+    await restoreBackup(backup, targetDb, now);
+    expect(await readDinnerSettings(targetDb)).toEqual(saved);
+
+    for (const version of [1, 2]) {
+      const legacy = clone(backup);
+      delete (legacy.data as Partial<BackupFile['data']>).dinnerCalculator;
+      legacy.version = version;
+      await restoreBackup(legacy, targetDb, now);
+      expect(await readDinnerSettings(targetDb)).toEqual(saved);
+    }
+
+    const resetBackup = { ...backup, data: { ...backup.data, dinnerCalculator: DEFAULT_DINNER_SETTINGS } };
+    await restoreBackup(resetBackup, targetDb, now);
+    expect(await readDinnerSettings(targetDb)).toEqual(DEFAULT_DINNER_SETTINGS);
+  });
+
+  it('계산기 값이 잘못된 v3 백업은 기존 데이터 전체를 보존한다', async () => {
+    await seed(targetDb);
+    await saveDinnerChanges({ mealPrice: 12_000, teamMembers: 3 }, targetDb);
+    const before = await normalize(targetDb);
+    const backup = await createBackup(sourceDb, now);
+
+    for (const dinnerCalculator of [undefined, { mealPrice: 0 }, {
+      ...DEFAULT_DINNER_SETTINGS, contractors: -1,
+    }, { ...DEFAULT_DINNER_SETTINGS, teamFund: 0.5 }]) {
+      await expect(
+        restoreBackup({ ...backup, data: { ...backup.data, dinnerCalculator } }, targetDb, now),
+      ).rejects.toMatchObject({ code: 'INVALID_BACKUP' });
+    }
+    expect(await normalize(targetDb)).toEqual(before);
   });
 
   it('백업에 활성 월 정보가 없으면 가장 최근 월을 활성 월로 정한다', async () => {

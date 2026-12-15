@@ -1,3 +1,4 @@
+import { DEFAULT_DINNER_SETTINGS, isDinnerSettings } from '../domain/dinnerCalculator';
 import { AppError } from '../domain/errors';
 import { isValidAmount } from '../domain/money';
 import {
@@ -18,12 +19,12 @@ import type {
   RecurringItemRecord,
 } from '../domain/types';
 import { db, type AppDatabase } from './db';
+import { DINNER_SETTINGS_ID, readDinnerSettings } from './dinnerRepo';
 import { ACTIVE_MONTH_KEY } from './metaRepo';
 
 export const BACKUP_APP = 'CardPerformanceManager' as const;
-export const BACKUP_VERSION = 2;
-/** v1(정기 결제 도입 이전) 백업도 복원할 수 있다. */
-export const SUPPORTED_BACKUP_VERSIONS: readonly number[] = [1, 2];
+export const BACKUP_VERSION = 3;
+export const SUPPORTED_BACKUP_VERSIONS: readonly number[] = [1, 2, 3];
 
 export interface RestoreSummary {
   cards: number;
@@ -36,7 +37,7 @@ export interface RestoreSummary {
 }
 
 export type BackupValidationResult =
-  | { ok: true; value: BackupFile; warnings: string[] }
+  | { ok: true; value: BackupFile; warnings: string[]; includesDinnerCalculator: boolean }
   | { ok: false; errors: string[] };
 
 const MAX_ERRORS = 20;
@@ -379,8 +380,14 @@ export function validateBackup(raw: unknown): BackupValidationResult {
     return { ok: false, errors: context.errors };
   }
 
-  const { cards, months, monthlyCards, entries, meta, recurringItems, recurringCompletions } =
-    raw.data;
+  const {
+    cards, months, monthlyCards, entries, meta, recurringItems, recurringCompletions, dinnerCalculator,
+  } = raw.data;
+  const includesDinnerCalculator = raw.version === BACKUP_VERSION;
+  const validDinnerSettings = isDinnerSettings(dinnerCalculator);
+  if (includesDinnerCalculator && !validDinnerSettings) {
+    pushError(context, '팀 저녁식대 계산기 입력값은 0 이상의 안전한 정수여야 합니다.');
+  }
   if (!Array.isArray(cards)) pushError(context, '카드 목록이 없습니다.');
   if (!Array.isArray(months)) pushError(context, '월 목록이 없습니다.');
   if (!Array.isArray(monthlyCards)) pushError(context, '월별 카드 목록이 없습니다.');
@@ -538,6 +545,7 @@ export function validateBackup(raw: unknown): BackupValidationResult {
   return {
     ok: true,
     warnings: context.warnings,
+    includesDinnerCalculator,
     value: {
       app: BACKUP_APP,
       version: BACKUP_VERSION,
@@ -549,6 +557,9 @@ export function validateBackup(raw: unknown): BackupValidationResult {
         entries: entryList.slice() as EntryRecord[],
         recurringItems: recurringItemList.slice() as RecurringItemRecord[],
         recurringCompletions: recurringCompletionList.slice() as RecurringCompletionRecord[],
+        dinnerCalculator: includesDinnerCalculator && validDinnerSettings
+          ? dinnerCalculator
+          : { ...DEFAULT_DINNER_SETTINGS },
         meta: (Array.isArray(meta) ? meta.slice() : []) as MetaRecord[],
       },
     },
@@ -559,7 +570,7 @@ export async function createBackup(
   database: AppDatabase = db,
   now: Date = new Date(),
 ): Promise<BackupFile> {
-  const [cards, months, monthlyCards, entries, recurringItems, recurringCompletions, meta] =
+  const [cards, months, monthlyCards, entries, recurringItems, recurringCompletions, meta, dinnerCalculator] =
     await Promise.all([
       database.cards.toArray(),
       database.months.toArray(),
@@ -568,13 +579,14 @@ export async function createBackup(
       database.recurringItems.toArray(),
       database.recurringCompletions.toArray(),
       database.meta.toArray(),
+      readDinnerSettings(database),
     ]);
 
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
     exportedAt: now.toISOString(),
-    data: { cards, months, monthlyCards, entries, recurringItems, recurringCompletions, meta },
+    data: { cards, months, monthlyCards, entries, recurringItems, recurringCompletions, meta, dinnerCalculator },
   };
 }
 
@@ -632,6 +644,7 @@ export async function restoreBackup(
       database.recurringItems,
       database.recurringCompletions,
       database.meta,
+      database.dinnerCalculator,
     ],
     async () => {
       await database.entries.clear();
@@ -651,6 +664,13 @@ export async function restoreBackup(
 
       const otherMeta = backup.data.meta.filter((item) => item.key !== ACTIVE_MONTH_KEY);
       await database.meta.bulkAdd([...otherMeta, { key: ACTIVE_MONTH_KEY, value: activeMonth }]);
+
+      if (result.includesDinnerCalculator) {
+        await database.dinnerCalculator.put({
+          id: DINNER_SETTINGS_ID,
+          settings: backup.data.dinnerCalculator,
+        });
+      }
     },
   );
 

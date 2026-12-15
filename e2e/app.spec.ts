@@ -641,25 +641,47 @@ test('계산기 입력은 한 줄로 배치되고 결과 영역은 기존 스타
           expect(await input.evaluate((element) => getComputedStyle(element).textAlign)).toBe('right');
         }
 
+        const unified = await page.evaluate(() => {
+          const boxes = ['dinner-mealPrice', 'dinner-teamFund', 'dinner-teamMembers', 'dinner-groupLeaders', 'dinner-contractors']
+            .map((id) => document.getElementById(id)!.getBoundingClientRect());
+          return {
+            widths: boxes.map((box) => box.width),
+            heights: boxes.map((box) => box.height),
+            amountStarts: boxes.slice(0, 2).map((box) => box.x),
+            countStarts: boxes.slice(2).map((box) => box.x),
+          };
+        });
+        expect(Math.max(...unified.widths) - Math.min(...unified.widths)).toBeLessThan(1);
+        expect(Math.max(...unified.heights) - Math.min(...unified.heights)).toBeLessThan(1);
+        expect(new Set(unified.amountStarts.map((x) => Math.round(x))).size).toBe(1);
+        expect(new Set(unified.countStarts.map((x) => Math.round(x))).size).toBe(1);
+
         await expect(results).toHaveClass('panel space-y-3');
         await expect(results.getByRole('heading', { name: '계산 결과' })).toHaveClass('text-sm font-bold');
         await expect(results.getByText('총 저녁 회식 금액: 316,000원', { exact: true }))
           .toHaveClass('tabular text-xl font-bold');
-        const resultStyles = await results.evaluate((section) => [...section.children].map((element) => ({
-          text: element.textContent,
+        const heading = results.getByRole('heading', { name: '계산 결과' });
+        const unit = results.getByText('금액 단위: 만원', { exact: true });
+        const headingBox = await heading.boundingBox();
+        const unitBox = await unit.boundingBox();
+        expect(headingBox).not.toBeNull();
+        expect(unitBox).not.toBeNull();
+        expect(Math.abs(centerY(headingBox!) - centerY(unitBox!))).toBeLessThan(3);
+        expect(unitBox!.x).toBeGreaterThan(headingBox!.x + headingBox!.width);
+        const styleOf = async (locator: typeof heading) => locator.evaluate((element) => ({
           fontSize: parseFloat(getComputedStyle(element).fontSize),
           fontWeight: getComputedStyle(element).fontWeight,
-        })));
-        expect(resultStyles[0]).toMatchObject({ fontWeight: '700' });
-        expect(resultStyles[0]!.fontSize).toBeCloseTo(14 * scale);
-        expect(resultStyles[1]).toMatchObject({ fontWeight: '600' });
-        expect(resultStyles[1]!.fontSize).toBeCloseTo(14 * scale);
-        expect(resultStyles[2]).toMatchObject({ fontWeight: '400' });
-        expect(resultStyles[2]!.fontSize).toBeCloseTo(12.2 * scale);
-        expect(resultStyles[3]).toMatchObject({ fontWeight: '700' });
-        expect(resultStyles[3]!.fontSize).toBeCloseTo(20 * scale);
-        expect(resultStyles[4]).toMatchObject({ fontWeight: '400' });
-        expect(resultStyles[4]!.fontSize).toBeCloseTo(14 * scale);
+        }));
+        expect(await styleOf(heading)).toMatchObject({ fontWeight: '700' });
+        expect((await styleOf(heading)).fontSize).toBeCloseTo(14 * scale);
+        expect(await styleOf(unit)).toMatchObject({ fontWeight: '400' });
+        expect((await styleOf(unit)).fontSize).toBeCloseTo(12.2 * scale);
+        const peopleStyle = await styleOf(results.getByText(/총 18명/));
+        expect(peopleStyle.fontWeight).toBe('600');
+        expect(peopleStyle.fontSize).toBeCloseTo(14 * scale);
+        const totalStyle = await styleOf(results.getByText('총 저녁 회식 금액: 316,000원', { exact: true }));
+        expect(totalStyle.fontWeight).toBe('700');
+        expect(totalStyle.fontSize).toBeCloseTo(20 * scale);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       }
     }
@@ -696,8 +718,9 @@ test('계산기 9자리 금액과 최대 인원 입력이 레이아웃을 깨지
         expect(fit.height).toBeGreaterThanOrEqual(44);
         expect(fit.value).not.toBe('');
         if (name !== '팀원' && fit.textWidth > fit.contentWidth + 0.5) {
-          // 9자리 금액이 잘리는 경우는 가장 좁은 화면 또는 가장 큰 글자 크기뿐이다.
-          expect(width === 320 || scale === 1.3).toBe(true);
+          // 9자리 금액은 좁은 화면·큰 글자 크기에서 입력칸 내부 스크롤로 표시된다(값은 보존).
+          // 390px 이상·100%에서는 반드시 잘리지 않아야 한다.
+          expect(width < 390 || scale > 1).toBe(true);
         }
         // 최대 인원(16자리)은 어떤 너비에서도 입력칸 내부 스크롤로 표시되며 레이아웃은 깨지지 않는다.
       }

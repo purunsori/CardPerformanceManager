@@ -104,7 +104,7 @@ test('카드 분류 색과 완료 상태를 양쪽 테마에서 구분하고 텍
     { theme: '다크', blue: 'rgb(25, 59, 112)', blueAccent: 'rgb(147, 197, 253)',
       orange: 'rgb(67, 20, 7)', orangeAccent: 'rgb(253, 186, 116)', green: 'rgb(110, 231, 183)' },
   ]) {
-    for (const size of ['기본 100%', '크게 115%', '매우 크게 130%']) {
+    for (const [size, scale] of [['기본 100%', 1], ['크게 115%', 1.15], ['매우 크게 130%', 1.3]] as const) {
       await page.goto('./#/settings');
       await page.getByRole('radio', { name: palette.theme, exact: true }).check();
       await page.getByRole('radio', { name: size, exact: true }).check();
@@ -113,6 +113,17 @@ test('카드 분류 색과 완료 상태를 양쪽 테마에서 구분하고 텍
       const optional = page.getByRole('link', { name: '주황 테스트 상세 보기' });
       await expect(required.getByText('필수 카드', { exact: true })).toBeVisible();
       await expect(optional.getByText('선택 카드', { exact: true })).toBeVisible();
+      for (const [tile, category] of [[required, '필수 카드'], [optional, '선택 카드']] as const) {
+        const badge = await tile.getByText(category, { exact: true }).boundingBox();
+        const details = tile.getByText('할인율 10% · 내역 1건', { exact: true });
+        const line = await details.boundingBox();
+        expect(await details.evaluate((element) => parseFloat(getComputedStyle(element).fontSize)))
+          .toBeCloseTo(12.2 * scale);
+        expect(badge).not.toBeNull();
+        expect(line).not.toBeNull();
+        expect(line!.x).toBeGreaterThan(badge!.x + badge!.width);
+        expect(line!.y + line!.height / 2).toBeCloseTo(badge!.y + badge!.height / 2, 0);
+      }
       await expect(required.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.green);
       await expect(optional.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.orangeAccent);
       await expect(optional.getByText('완료', { exact: true })).toHaveCount(0);
@@ -140,23 +151,67 @@ test('카드 분류 색과 완료 상태를 양쪽 테마에서 구분하고 텍
   await checkSurface(detail, 'rgb(67, 20, 7)', 'rgb(253, 186, 116)');
 });
 
-test('전체 실적 금액은 네 가지 모바일 폭과 글자 크기에서 한 줄로 표시된다', async ({ page }) => {
+test('전체 실적 금액은 원래 글자 크기를 유지하고 공간이 부족할 때만 다음 행에 표시된다', async ({ page }) => {
   await createCard(page, '요약 배치 소액 카드', '100000');
   await page.getByRole('textbox', { name: '사용금액' }).fill('30000');
   await page.getByRole('button', { name: '사용금액 추가' }).click();
   await expect(page.getByText('30,000원 추가 완료')).toBeVisible();
-  await page.setViewportSize({ width: 412, height: 800 });
-  await page.goto('./');
   const summary = page.getByRole('region', { name: '전체 실적 요약' });
   const values = summary.locator('dd');
-  await expect(values).toHaveText(['100,000', '30,000', '70,000']);
-  const normal = await values.evaluateAll((parts) => parts.map((part) => ({
-    top: part.getBoundingClientRect().top,
-    size: parseFloat(getComputedStyle(part).fontSize),
-  })));
-  expect(new Set(normal.map(({ top }) => top)).size).toBe(1);
-  for (const { size } of normal) expect(size).toBeCloseTo(18 * 1.15);
+  const verifyLayout = async (expected: string[], largeAmounts: boolean) => {
+    for (const theme of ['라이트', '다크']) {
+      for (const [option, scale] of [['기본 100%', 1], ['크게 115%', 1.15], ['매우 크게 130%', 1.3]] as const) {
+        await page.goto('./#/settings');
+        await page.getByRole('radio', { name: theme, exact: true }).check();
+        await page.getByRole('radio', { name: option, exact: true }).check();
+        await page.goto('./');
+        await expect(summary.getByText('단위: 원', { exact: true })).toBeVisible();
+        await expect(values).toHaveText(expected);
 
+        for (const width of [320, 360, 390, 412]) {
+          await page.setViewportSize({ width, height: 800 });
+          const amounts = await values.evaluateAll((parts) => parts.map((part) => {
+            const style = getComputedStyle(part);
+            const label = getComputedStyle(part.previousElementSibling!);
+            const bounds = part.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(part);
+            const text = range.getBoundingClientRect();
+            return {
+              row: part.parentElement!.getBoundingClientRect().top,
+              bottom: bounds.bottom,
+              size: parseFloat(style.fontSize),
+              weight: style.fontWeight,
+              labelSize: parseFloat(label.fontSize),
+              labelWeight: label.fontWeight,
+              whiteSpace: style.whiteSpace,
+              box: { left: bounds.left, right: bounds.right },
+              text: { left: text.left, right: text.right },
+              lines: range.getClientRects().length,
+            };
+          }));
+          for (const [index, amount] of amounts.entries()) {
+            expect(amount.whiteSpace).toBe('nowrap');
+            expect(amount.lines).toBe(1);
+            expect(amount.text.left).toBeGreaterThanOrEqual(amount.box.left - 0.5);
+            expect(amount.text.right).toBeLessThanOrEqual(amount.box.right + 0.5);
+            expect(amount.size).toBeCloseTo((index === 0 ? 16 : 18) * scale);
+            expect(amount.weight).toBe('700');
+            expect(amount.labelSize).toBeCloseTo(12.2 * scale);
+            expect(amount.labelWeight).toBe('400');
+            const siblings = amounts.filter(({ row }) => row === amount.row);
+            for (const sibling of siblings) expect(sibling.bottom).toBeCloseTo(amount.bottom, 1);
+          }
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+          const rowCount = new Set(amounts.map(({ row }) => row)).size;
+          if (!largeAmounts) expect(rowCount).toBe(1);
+          else if (width === 320 && scale === 1.3) expect(rowCount).toBeGreaterThan(1);
+        }
+      }
+    }
+  };
+
+  await verifyLayout(['100,000', '30,000', '70,000'], false);
   await createCard(page, '요약 배치 고액 카드 A', '999999999');
   await page.getByRole('textbox', { name: '사용금액' }).fill('654321987');
   await page.getByRole('button', { name: '사용금액 추가' }).click();
@@ -165,53 +220,7 @@ test('전체 실적 금액은 네 가지 모바일 폭과 글자 크기에서 �
   await page.getByRole('textbox', { name: '사용금액' }).fill('543219876');
   await page.getByRole('button', { name: '사용금액 추가' }).click();
   await expect(page.getByText('543,219,876원 추가 완료')).toBeVisible();
-
-  for (const theme of ['라이트', '다크']) {
-    for (const [option, scale] of [['기본 100%', 1], ['크게 115%', 1.15], ['매우 크게 130%', 1.3]] as const) {
-      await page.goto('./#/settings');
-      await page.getByRole('radio', { name: theme, exact: true }).check();
-      await page.getByRole('radio', { name: option, exact: true }).check();
-      await page.goto('./');
-      await expect(summary.getByText('단위: 원', { exact: true })).toBeVisible();
-      await expect(values).toHaveText(['1,888,988,887', '1,197,571,863', '691,417,024']);
-
-      for (const width of [320, 360, 390, 412]) {
-        await page.setViewportSize({ width, height: 800 });
-        const amounts = await values.evaluateAll((parts) => parts.map((part) => {
-          const style = getComputedStyle(part);
-          const bounds = part.getBoundingClientRect();
-          const range = document.createRange();
-          range.selectNodeContents(part);
-          const text = range.getBoundingClientRect();
-          return {
-            row: part.parentElement!.getBoundingClientRect().top,
-            top: bounds.top,
-            size: parseFloat(style.fontSize),
-            whiteSpace: style.whiteSpace,
-            box: { left: bounds.left, right: bounds.right },
-            text: { left: text.left, right: text.right },
-            lines: range.getClientRects().length,
-          };
-        }));
-        for (const amount of amounts) {
-          expect(amount.whiteSpace).toBe('nowrap');
-          expect(amount.lines).toBe(1);
-          expect(amount.text.left).toBeGreaterThanOrEqual(amount.box.left - 0.5);
-          expect(amount.text.right).toBeLessThanOrEqual(amount.box.right + 0.5);
-          expect(amount.size).toBeGreaterThanOrEqual(14 * scale - 0.02);
-          expect(amount.size).toBeLessThanOrEqual(18 * scale + 0.02);
-          expect(amount.size).toBeCloseTo(amounts[0]!.size, 1);
-          const siblings = amounts.filter(({ row }) => row === amount.row);
-          for (const sibling of siblings) expect(sibling.top).toBeCloseTo(amount.top, 1);
-        }
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-        if (width === 320 && scale === 1.3) {
-          expect(new Set(amounts.map(({ row }) => row)).size).toBeGreaterThan(1);
-        }
-      }
-    }
-  }
-
+  await verifyLayout(['1,888,988,887', '1,197,571,863', '691,417,024'], true);
   await expect(page.getByRole('region', { name: '필수 분류 요약' })).toContainText('1,888,988,887원');
 });
 

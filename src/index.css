@@ -102,21 +102,20 @@
   }
 
   .summary-amounts {
-    @apply grid gap-2 text-center text-sm;
-    /* Reserve the same width for all three amounts, based on the longest one. */
-    --summary-amount-em: calc(var(--summary-amount-length) * 0.67);
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(4.25rem, calc(var(--summary-amount-em) * 1em))), 1fr));
+    @apply flex flex-wrap gap-2 text-center;
   }
 
   .summary-amounts > div {
-    container-type: inline-size;
+    /* Wrap only when the labels and unscaled amounts do not fit together. */
+    flex: 1 1 max-content;
+    min-width: 0;
+    max-width: 100%;
     display: grid;
     grid-template-rows: 1fr auto;
   }
 
   .summary-amounts dd {
-    @apply mt-1 whitespace-nowrap text-lg font-bold tabular;
-    font-size: clamp(1em, calc(100cqi / var(--summary-amount-em)), calc(1.125rem * var(--font-scale)));
+    @apply mt-1 whitespace-nowrap font-bold tabular;
   }
 }
 

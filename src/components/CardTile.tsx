@@ -17,19 +17,15 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
       aria-label={`${card.name} 상세 보기`}
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="text-lg font-bold">{card.name}</h3>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <span className={`badge ${theme.badge}`}>{CATEGORY_LABELS[card.category]} 카드</span>
-            {card.completed ? (
-              <span className={`badge ${COMPLETED_BADGE}`}>완료</span>
-            ) : null}
-          </div>
-          <p className="hint mt-1">
-            할인율 {card.rate}% · 내역 {card.entryCount}건
-          </p>
-        </div>
+        <h3 className="min-w-0 text-lg font-bold">{card.name}</h3>
         <ChevronRightIcon className="mt-1 h-5 w-5 shrink-0 text-slate-600 dark:text-slate-300" />
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+        <span className={`badge px-1.5 ${theme.badge}`}>{CATEGORY_LABELS[card.category]} 카드</span>
+        <p className="hint">할인율 {card.rate}% · 내역 {card.entryCount}건</p>
+        {card.completed ? (
+          <span className={`badge ${COMPLETED_BADGE}`}>완료</span>
+        ) : null}
       </div>
 
       <dl className="metric-grid mt-3 gap-2 text-sm">

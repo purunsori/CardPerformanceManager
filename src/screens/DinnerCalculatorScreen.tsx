@@ -73,7 +73,7 @@ export function DinnerCalculatorScreen() {
       type="text"
       inputMode="numeric"
       autoComplete="off"
-      className="field-input w-[clamp(6rem,33vw,8.5rem)] shrink-0 px-0.5 text-right tabular"
+      className="field-input w-[clamp(6rem,31vw,8.5rem)] shrink-0 px-0.5 text-right tabular"
       value={String(value)}
       aria-invalid={invalidField === field}
       aria-describedby={invalidField === field ? 'dinner-input-error' : undefined}
@@ -125,10 +125,12 @@ export function DinnerCalculatorScreen() {
                 </p>
               </div>
               {DINNER_AMOUNTS.map(({ field, label }) => (
-                <div key={field} className="flex items-center gap-0.5">
-                  <label htmlFor={`dinner-${field}`} className="label w-[6.9em] shrink-0 whitespace-nowrap">{label}</label>
-                  {numberInput(field, settings[field])}
-                  <span className="hint shrink-0">원</span>
+                <div key={field} className="flex items-center justify-between gap-1">
+                  <label htmlFor={`dinner-${field}`} className="label min-w-0 break-words text-left">{label}</label>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {numberInput(field, settings[field])}
+                    <span className="hint shrink-0">원</span>
+                  </div>
                 </div>
               ))}
             </section>
@@ -138,9 +140,9 @@ export function DinnerCalculatorScreen() {
               {DINNER_GROUPS.map(({ field, label }) => {
                 const count = settings[field];
                 return (
-                  <div key={field} className="flex items-center gap-0.5">
-                    <label htmlFor={`dinner-${field}`} className="label w-[2.9em] shrink-0 whitespace-nowrap">{label}</label>
-                    <div className="flex items-center gap-0.5">
+                  <div key={field} className="flex items-center justify-between gap-1">
+                    <label htmlFor={`dinner-${field}`} className="label min-w-0 break-words text-left">{label}</label>
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         className="btn-secondary min-h-11 min-w-11 shrink-0 px-2"

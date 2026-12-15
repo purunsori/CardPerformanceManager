@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { ErrorBanner } from '../components/Banners';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SkipLink } from '../components/SkipLink';
@@ -73,7 +73,7 @@ export function DinnerCalculatorScreen() {
       type="text"
       inputMode="numeric"
       autoComplete="off"
-      className="field-input w-[clamp(6rem,33vw,8.5rem)] shrink-0 px-0.5 text-right tabular"
+      className="field-input w-[clamp(6rem,31vw,8.5rem)] px-0.5 text-right tabular"
       value={String(value)}
       aria-invalid={invalidField === field}
       aria-describedby={invalidField === field ? 'dinner-input-error' : undefined}
@@ -117,30 +117,32 @@ export function DinnerCalculatorScreen() {
                 0 이상 9,007,199,254,740,991 이하의 정수를 입력해 주세요.
               </p>
             )}
-            <section className="panel space-y-2" aria-labelledby="dinner-amounts">
-              <div className="flex items-center justify-between gap-2">
-                <h2 id="dinner-amounts" className="text-sm font-bold">기본 금액</h2>
-                <p role="status" className="hint">
-                  {saving ? '저장 중…' : saveError ? '저장 실패' : '입력값 자동 저장'}
-                </p>
-              </div>
-              {DINNER_AMOUNTS.map(({ field, label }) => (
-                <div key={field} className="flex items-center gap-0.5">
-                  <label htmlFor={`dinner-${field}`} className="label w-[6.9em] shrink-0 whitespace-nowrap">{label}</label>
-                  {numberInput(field, settings[field])}
-                  <span className="hint shrink-0">원</span>
+            <section className="panel" aria-labelledby="dinner-amounts">
+              <div className="grid items-center gap-x-1 gap-y-2 [grid-template-columns:minmax(0,max-content)_clamp(6rem,31vw,8.5rem)_auto]">
+                <div className="col-span-3 flex items-center justify-between gap-2">
+                  <h2 id="dinner-amounts" className="text-sm font-bold">기본 금액</h2>
+                  <p role="status" className="hint">
+                    {saving ? '저장 중…' : saveError ? '저장 실패' : '입력값 자동 저장'}
+                  </p>
                 </div>
-              ))}
+                {DINNER_AMOUNTS.map(({ field, label }) => (
+                  <Fragment key={field}>
+                    <label htmlFor={`dinner-${field}`} className="label break-words text-left">{label}</label>
+                    {numberInput(field, settings[field])}
+                    <span className="hint shrink-0">원</span>
+                  </Fragment>
+                ))}
+              </div>
             </section>
 
-            <section className="panel space-y-2" aria-labelledby="dinner-counts">
-              <h2 id="dinner-counts" className="text-sm font-bold">구분별 인원</h2>
-              {DINNER_GROUPS.map(({ field, label }) => {
-                const count = settings[field];
-                return (
-                  <div key={field} className="flex items-center gap-0.5">
-                    <label htmlFor={`dinner-${field}`} className="label w-[2.9em] shrink-0 whitespace-nowrap">{label}</label>
-                    <div className="flex items-center gap-0.5">
+            <section className="panel" aria-labelledby="dinner-counts">
+              <div className="grid items-center gap-x-1 gap-y-2 [grid-template-columns:minmax(0,max-content)_auto_clamp(6rem,31vw,8.5rem)_auto]">
+                <h2 id="dinner-counts" className="col-span-4 text-sm font-bold">구분별 인원</h2>
+                {DINNER_GROUPS.map(({ field, label }) => {
+                  const count = settings[field];
+                  return (
+                    <Fragment key={field}>
+                      <label htmlFor={`dinner-${field}`} className="label break-words text-left">{label}</label>
                       <button
                         type="button"
                         className="btn-secondary min-h-11 min-w-11 shrink-0 px-2"
@@ -156,13 +158,13 @@ export function DinnerCalculatorScreen() {
                         disabled={count === Number.MAX_SAFE_INTEGER}
                         onClick={() => update({ [field]: count + 1 })}
                       >+</button>
-                    </div>
-                  </div>
-                );
-              })}
-              <button type="button" className="btn-secondary w-full" onClick={() => update(EMPTY_DINNER_COUNTS)}>
-                인원수 초기화
-              </button>
+                    </Fragment>
+                  );
+                })}
+                <button type="button" className="btn-secondary col-span-4 w-full" onClick={() => update(EMPTY_DINNER_COUNTS)}>
+                  인원수 초기화
+                </button>
+              </div>
             </section>
 
             <section className="panel space-y-3" aria-labelledby="dinner-results">

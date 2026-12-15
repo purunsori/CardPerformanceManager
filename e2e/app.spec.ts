@@ -656,6 +656,24 @@ test('계산기 입력은 한 줄로 배치되고 결과 영역은 기존 스타
         expect(new Set(unified.amountStarts.map((x) => Math.round(x))).size).toBe(1);
         expect(new Set(unified.countStarts.map((x) => Math.round(x))).size).toBe(1);
 
+        const alignment = await page.evaluate(() => {
+          const x = (element: Element) => element.getBoundingClientRect().x;
+          const ids = ['dinner-mealPrice', 'dinner-teamFund', 'dinner-teamMembers', 'dinner-groupLeaders', 'dinner-contractors'];
+          const labels = ids.map((id) => document.querySelector(`label[for="${id}"]`)!);
+          return {
+            amountHeadingX: x(document.getElementById('dinner-amounts')!),
+            countHeadingX: x(document.getElementById('dinner-counts')!),
+            labelXs: labels.map(x),
+            aligns: labels.map((label) => getComputedStyle(label).textAlign),
+          };
+        });
+        expect(Math.abs(alignment.labelXs[0]! - alignment.amountHeadingX)).toBeLessThan(1);
+        expect(Math.abs(alignment.labelXs[1]! - alignment.amountHeadingX)).toBeLessThan(1);
+        for (const labelX of alignment.labelXs.slice(2)) {
+          expect(Math.abs(labelX - alignment.countHeadingX)).toBeLessThan(1);
+        }
+        expect(alignment.aligns.every((align) => align === 'left' || align === 'start')).toBe(true);
+
         await expect(results).toHaveClass('panel space-y-3');
         await expect(results.getByRole('heading', { name: '계산 결과' })).toHaveClass('text-sm font-bold');
         await expect(results.getByText('총 저녁 회식 금액: 316,000원', { exact: true }))

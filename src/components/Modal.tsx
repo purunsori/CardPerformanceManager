@@ -4,6 +4,7 @@ interface ModalProps {
   open: boolean;
   title: string;
   onClose: () => void;
+  closeOnBackdrop?: boolean;
   children: ReactNode;
 }
 
@@ -11,7 +12,7 @@ const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** 접근성을 고려한 기본 모달. Escape 닫기, 포커스 트랩, 포커스 복원을 제공한다. */
-export function Modal({ open, title, onClose, children }: ModalProps) {
+export function Modal({ open, title, onClose, closeOnBackdrop = true, children }: ModalProps) {
   const titleId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -66,7 +67,7 @@ export function Modal({ open, title, onClose, children }: ModalProps) {
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-4 sm:items-center"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (closeOnBackdrop && event.target === event.currentTarget) onClose();
       }}
     >
       <div

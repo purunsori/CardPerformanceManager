@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toErrorMessage } from '../domain/errors';
+import { ServiceWorkerUpdatePrompt } from '../components/ServiceWorkerUpdatePrompt';
 import { syncActiveMonth } from '../db/monthsRepo';
 import { useFontSize } from '../hooks/useFontSize';
 import { useTheme } from '../hooks/useTheme';
@@ -92,5 +93,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+      <ServiceWorkerUpdatePrompt />
+    </AppContext.Provider>
+  );
 }

@@ -4,6 +4,7 @@ import {
   calculateDinner,
   dinnerReportLines,
   formatDinnerManwon,
+  normalizeDinnerSettings,
   parseDinnerNumber,
 } from './dinnerCalculator';
 
@@ -37,6 +38,13 @@ describe('팀 저녁식대 계산', () => {
 
   it.each(['-1', '1.5', '1e2', '+1', '1x', '9007199254740992'])('잘못된 입력 "%s"를 거부한다', (value) => {
     expect(parseDinnerNumber(value)).toBeNull();
+  });
+
+  it('손상된 계산기 저장값은 필드별로 안전하게 정규화한다', () => {
+    expect(normalizeDinnerSettings(null)).toEqual(DEFAULT_DINNER_SETTINGS);
+    expect(normalizeDinnerSettings({
+      mealPrice: 12_000, teamFund: -1, teamMembers: 1.5, groupLeaders: '2', contractors: 3, extra: 9,
+    })).toEqual({ mealPrice: 12_000, teamFund: 0, teamMembers: 0, groupLeaders: 0, contractors: 3 });
   });
 
   it('빈 입력, 0 및 정수를 처리한다', () => {

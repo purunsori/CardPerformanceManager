@@ -14,6 +14,7 @@ export interface CardSummary {
   balance: number;
   /** 목표를 넘긴 금액(다른 카드와 상쇄하지 않음) */
   excess: number;
+  archived: boolean;
   completed: boolean;
   /** 0~100, 표시용 */
   progress: number;
@@ -38,7 +39,10 @@ export interface MonthSummary {
 }
 
 export function summarizeCard(
-  snapshot: Pick<MonthlyCardRecord, 'cardId' | 'name' | 'rate' | 'target' | 'category' | 'sortOrder'>,
+  snapshot: Pick<
+    MonthlyCardRecord,
+    'cardId' | 'name' | 'rate' | 'target' | 'category' | 'sortOrder' | 'archivedAt'
+  >,
   amounts: readonly number[],
 ): CardSummary {
   const cumulative = sumAmounts(amounts);
@@ -56,6 +60,7 @@ export function summarizeCard(
     cumulative,
     balance,
     excess,
+    archived: snapshot.archivedAt != null,
     completed: cumulative >= snapshot.target,
     progress,
     entryCount: amounts.length,
@@ -102,8 +107,9 @@ export function buildMonthSummary(
   };
 }
 
-/** 진행률을 화면 표시용 정수(%)로 변환한다. */
+/** 진행률을 화면 표시용 정수(%)로 변환한다. 목표 미달성은 100%로 올림하지 않는다. */
 export function progressPercent(progress: number): number {
   if (!Number.isFinite(progress)) return 0;
-  return Math.max(0, Math.min(100, Math.round(progress)));
+  if (progress >= 100) return 100;
+  return Math.max(0, Math.min(99, Math.round(progress)));
 }

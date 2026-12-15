@@ -293,7 +293,7 @@ export function CardFormScreen({ mode }: { mode: 'create' | 'edit' }) {
               <Link to={mode === 'edit' ? `/cards/${cardId}` : '/'} className="btn-secondary flex-1">
                 취소
               </Link>
-              <button type="submit" className="btn-primary flex-1" disabled={saving}>
+              <button type="submit" className="btn-primary flex-1" disabled={saving} aria-busy={saving}>
                 {saving ? '저장 중...' : mode === 'create' ? '카드 추가' : '저장'}
               </button>
             </div>
@@ -304,7 +304,7 @@ export function CardFormScreen({ mode }: { mode: 'create' | 'edit' }) {
                   카드 삭제
                 </h2>
                 <p className="hint mt-1">
-                  카드를 삭제하면 이번 달 집계에서 제외됩니다. 지난 달 기록과 사용 내역은 보존됩니다.
+                  카드를 삭제하면 다음 달부터 집계에서 제외됩니다. 이번 달 기록과 사용 내역은 보존되며 기존 내역은 수정·삭제할 수 있습니다.
                 </p>
                 <button
                   type="button"
@@ -322,7 +322,7 @@ export function CardFormScreen({ mode }: { mode: 'create' | 'edit' }) {
       <ConfirmDialog
         open={confirmArchive}
         title="카드를 삭제할까요?"
-        description={`${name} 카드를 이번 달 집계에서 제외합니다.\n지난 달 기록과 사용 내역은 그대로 보존됩니다.`}
+        description={`${name} 카드를 보관합니다. 다음 달부터 집계에서 제외되며 이번 달과 지난 달 기록, 사용 내역은 그대로 보존됩니다.`}
         confirmLabel="삭제"
         tone="danger"
         busy={archiving}

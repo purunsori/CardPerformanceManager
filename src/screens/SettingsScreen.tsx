@@ -16,12 +16,19 @@ import { SkipLink } from '../components/SkipLink';
 import { listActiveCards, moveCard } from '../db/cardsRepo';
 import {
   backupFileName,
+  countBackupRecords,
   createBackup,
+  getCurrentRecordCounts,
+  hasRestoreSafetySnapshot,
+  MAX_BACKUP_BYTES,
   restoreBackup,
   serializeBackup,
+  undoLastRestore,
   validateBackup,
+  type BackupRecordCounts,
 } from '../db/backup';
 import { countMonthEntries } from '../db/entriesRepo';
+import { readLastBackupAt, writeLastBackupAt } from '../db/metaRepo';
 import {
   cancelActiveMonth,
   listMonths,
@@ -33,10 +40,16 @@ import { formatWon } from '../domain/money';
 import {
   addMonths,
   compareMonths,
+  formatSeoulDateTime,
   isPastMonth,
   monthLabel,
   seoulMonthKey,
 } from '../domain/month';
+import {
+  getStoragePersistenceStatus,
+  requestStoragePersistence,
+  type StoragePersistenceStatus,
+} from '../lib/storagePersistence';
 import type { CardRecord, MonthRecord } from '../domain/types';
 import { CATEGORY_LABELS } from '../domain/types';
 import type { ThemePreference } from '../app/AppContext';
@@ -48,6 +61,12 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: 'light', label: '라이트' },
   { value: 'dark', label: '다크' },
 ];
+
+const BACKUP_RECOMMENDATION_MS = 7 * 24 * 60 * 60 * 1000;
+
+function formatRecordCounts(counts: BackupRecordCounts): string {
+  return `카드 ${counts.cards}개, 월 ${counts.months}개, 월별 카드 ${counts.monthlyCards}개, 사용 내역 ${counts.entries}건, 정기 결제 항목 ${counts.recurringItems}개, 정기 결제 완료 ${counts.recurringCompletions}건`;
+}
 
 /** FileReader 기반 텍스트 읽기(구형/테스트 환경의 Blob.text 미지원 대비). */
 function readFileText(file: File): Promise<string> {
@@ -76,8 +95,17 @@ export function SettingsScreen() {
   const [confirmNextMonth, setConfirmNextMonth] = useState<string | null>(null);
   const [confirmCancelMonth, setConfirmCancelMonth] = useState(false);
   const [activeEntryCount, setActiveEntryCount] = useState(0);
-  const [pendingRestore, setPendingRestore] = useState<{ raw: unknown; summary: string } | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<{
+    raw: unknown;
+    currentCounts: BackupRecordCounts;
+    targetCounts: BackupRecordCounts;
+    includesDinnerCalculator: boolean;
+  } | null>(null);
   const [restoreErrors, setRestoreErrors] = useState<string[]>([]);
+  const [hasSafetySnapshot, setHasSafetySnapshot] = useState(false);
+  const [confirmUndoRestore, setConfirmUndoRestore] = useState(false);
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
+  const [storageStatus, setStorageStatus] = useState<StoragePersistenceStatus>('unavailable');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -85,15 +113,19 @@ export function SettingsScreen() {
     let cancelled = false;
     void (async () => {
       try {
-        const [monthList, cardList, entryCount] = await Promise.all([
+        const [monthList, cardList, entryCount, safety, backupAt] = await Promise.all([
           listMonths(),
           listActiveCards(),
           activeMonth ? countMonthEntries(activeMonth) : Promise.resolve(0),
+          hasRestoreSafetySnapshot(),
+          readLastBackupAt(),
         ]);
         if (cancelled) return;
         setMonths(monthList);
         setCards(cardList);
         setActiveEntryCount(entryCount);
+        setHasSafetySnapshot(safety);
+        setLastBackupAt(backupAt);
         setLoadError(null);
       } catch (error) {
         if (!cancelled) setLoadError(toErrorMessage(error));
@@ -103,6 +135,17 @@ export function SettingsScreen() {
       cancelled = true;
     };
   }, [ready, refreshToken, activeMonth]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    void getStoragePersistenceStatus().then((status) => {
+      if (!cancelled) setStorageStatus(status);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, refreshToken]);
 
   const nextMonth = activeMonth ? addMonths(activeMonth, 1) : seoulMonthKey();
   const nextIsFuture = compareMonths(nextMonth, seoulMonthKey()) > 0;
@@ -181,12 +224,19 @@ export function SettingsScreen() {
     try {
       const backup = await createBackup();
       downloadTextFile(backupFileName(), serializeBackup(backup));
+      const backupAt = new Date(backup.exportedAt);
+      await writeLastBackupAt(backupAt);
+      setLastBackupAt(backup.exportedAt);
       setStatus({ tone: 'success', text: '백업 파일을 내려받았습니다. 안전한 곳에 보관해 주세요.' });
     } catch (error) {
       setStatus({ tone: 'error', text: toErrorMessage(error) });
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleRequestPersistence = async () => {
+    setStorageStatus(await requestStoragePersistence());
   };
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -196,6 +246,13 @@ export function SettingsScreen() {
 
     setRestoreErrors([]);
     setStatus(null);
+
+    if (file.size > MAX_BACKUP_BYTES) {
+      setRestoreErrors([
+        `백업 파일이 너무 큽니다. 최대 ${Math.round(MAX_BACKUP_BYTES / 1024 / 1024)}MiB 이하의 파일을 선택해 주세요.`,
+      ]);
+      return;
+    }
 
     let parsed: unknown;
     try {
@@ -214,21 +271,16 @@ export function SettingsScreen() {
       setStatus({ tone: 'warning', text: result.warnings.join(' ') });
     }
 
-    const {
-      cards: backupCards,
-      months: backupMonths,
-      entries: backupEntries,
-      recurringItems: backupRecurringItems,
-      recurringCompletions: backupRecurringCompletions,
-    } = result.value.data;
-    setPendingRestore({
-      raw: parsed,
-      summary: `카드 ${backupCards.length}개, 월 ${backupMonths.length}개, 사용 내역 ${backupEntries.length}건, 정기 결제 항목 ${backupRecurringItems.length}개, 정기 결제 완료 ${backupRecurringCompletions.length}건\n${
-        result.includesDinnerCalculator
-          ? '팀 저녁식대 계산기의 마지막 입력값도 복원합니다.'
-          : '이 백업에는 팀 저녁식대 계산기 기록이 없어 현재 입력값을 유지합니다.'
-      }`,
-    });
+    try {
+      setPendingRestore({
+        raw: parsed,
+        currentCounts: await getCurrentRecordCounts(),
+        targetCounts: countBackupRecords(result.value.data),
+        includesDinnerCalculator: result.includesDinnerCalculator,
+      });
+    } catch (error) {
+      setRestoreErrors([`현재 데이터 개수를 확인하지 못해 복원을 중단했습니다. ${toErrorMessage(error)}`]);
+    }
   };
 
   const handleRestore = async () => {
@@ -241,9 +293,10 @@ export function SettingsScreen() {
       bump();
       setPendingRestore(null);
       setRestoreErrors([]);
+      setHasSafetySnapshot(true);
       setStatus({
         tone: 'success',
-        text: `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건, 정기 결제 항목 ${summary.recurringItems}개, 정기 결제 완료 ${summary.recurringCompletions}건`,
+        text: `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건, 정기 결제 항목 ${summary.recurringItems}개, 정기 결제 완료 ${summary.recurringCompletions}건. 필요하면 아래에서 복원 직전 상태로 되돌릴 수 있습니다.`,
       });
     } catch (error) {
       setPendingRestore(null);
@@ -252,6 +305,31 @@ export function SettingsScreen() {
       setBusy(false);
     }
   };
+
+  const handleUndoRestore = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const summary = await undoLastRestore();
+      const month = await syncActiveMonth();
+      switchActiveMonth(month);
+      bump();
+      setConfirmUndoRestore(false);
+      setHasSafetySnapshot(false);
+      setStatus({
+        tone: 'success',
+        text: `복원 직전 상태로 되돌렸습니다: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건`,
+      });
+    } catch (error) {
+      setConfirmUndoRestore(false);
+      setStatus({ tone: 'error', text: toErrorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const backupAgeMs = lastBackupAt ? Date.now() - Date.parse(lastBackupAt) : null;
+  const shouldRecommendBackup = backupAgeMs === null || backupAgeMs >= BACKUP_RECOMMENDATION_MS;
 
   return (
     <div className="app-shell pb-10">
@@ -270,8 +348,8 @@ export function SettingsScreen() {
           >
             <p className="font-semibold">백업 파일을 복원할 수 없습니다.</p>
             <ul className="mt-1 list-inside list-disc space-y-0.5">
-              {restoreErrors.slice(0, 8).map((message) => (
-                <li key={message}>{message}</li>
+              {restoreErrors.slice(0, 8).map((message, index) => (
+                <li key={`${index}-${message}`}>{message}</li>
               ))}
             </ul>
             {restoreErrors.length > 8 ? <p className="mt-1">외 {restoreErrors.length - 8}건</p> : null}
@@ -399,6 +477,46 @@ export function SettingsScreen() {
             모든 기록은 이 브라우저에만 저장됩니다. 브라우저 데이터를 삭제하면 복구할 수 없으므로 정기적으로
             백업해 주세요.
           </p>
+          <p className="hint mt-2" role="status">
+            마지막 백업:{' '}
+            {lastBackupAt ? formatSeoulDateTime(lastBackupAt) : '아직 백업한 기록이 없습니다.'}
+          </p>
+          {shouldRecommendBackup ? (
+            <p className="mt-1 text-sm font-semibold text-amber-700 dark:text-amber-300" role="status">
+              {lastBackupAt
+                ? '마지막 백업 이후 7일이 지났습니다. 백업을 권장합니다.'
+                : '아직 백업한 기록이 없습니다. 백업을 권장합니다.'}
+            </p>
+          ) : null}
+          <p className="hint mt-2" role="status">
+            영구 저장소:{' '}
+            {storageStatus === 'granted'
+              ? '승인됨'
+              : storageStatus === 'denied'
+                ? '아직 승인되지 않음'
+                : storageStatus === 'unsupported'
+                  ? '지원하지 않음'
+                  : '상태를 확인할 수 없음'}
+            . 브라우저가 삭제를 보류하도록 요청할 수 있지만 데이터 보존을 보장하지는 않습니다.
+          </p>
+          {storageStatus !== 'granted' ? (
+            <button type="button" className="btn-secondary mt-2 w-full" onClick={() => void handleRequestPersistence()}>
+              영구 저장 허용 요청
+            </button>
+          ) : null}
+          {hasSafetySnapshot ? (
+            <>
+              <button
+                type="button"
+                className="btn-secondary mt-3 w-full"
+                onClick={() => setConfirmUndoRestore(true)}
+                disabled={busy}
+              >
+                복원 직전 상태로 되돌리기
+              </button>
+              <p className="hint mt-1">가장 최근 복원 직전 전체 데이터의 안전 사본이 이 기기에 보관되어 있습니다.</p>
+            </>
+          ) : null}
           <button
             type="button"
             className="btn-primary mt-3 w-full"
@@ -427,8 +545,8 @@ export function SettingsScreen() {
             백업 파일 선택
           </button>
           <p className="hint mt-2">
-            복원 시 파일의 버전, 필드, 참조, 중복, 금액을 검사합니다. 검사에 실패하면 기존 데이터는 그대로
-            유지됩니다.
+            복원 시 파일의 버전, 필드, 참조, 중복, 금액을 검사합니다. 복원 전 현재 데이터의 안전 사본을 만들고
+            검증하며, 실패하면 복원하지 않습니다. 검사에 실패하면 기존 데이터는 그대로 유지됩니다.
           </p>
         </section>
 
@@ -546,7 +664,7 @@ export function SettingsScreen() {
         title="백업으로 복원할까요?"
         description={
           pendingRestore
-            ? `아래 데이터를 백업 내용으로 교체합니다.\n${pendingRestore.summary}\n복원 전 데이터는 자동으로 보관되지 않으므로 필요한 경우 먼저 백업해 주세요.`
+            ? `아래 데이터를 백업 내용으로 교체합니다.\n현재 데이터: ${formatRecordCounts(pendingRestore.currentCounts)}\n복원할 데이터: ${formatRecordCounts(pendingRestore.targetCounts)}\n${pendingRestore.includesDinnerCalculator ? '팀 저녁식대 계산기의 마지막 입력값도 복원합니다.' : '이 백업에는 팀 저녁식대 계산기 기록이 없어 현재 입력값을 유지합니다.'}\n복원 전 전체 데이터의 안전 사본을 먼저 만들고 검증합니다. 생성에 실패하면 복원하지 않으며, 복원 후에는 직전 상태로 되돌릴 수 있습니다.`
             : ''
         }
         confirmLabel="복원"
@@ -554,6 +672,17 @@ export function SettingsScreen() {
         busy={busy}
         onConfirm={() => void handleRestore()}
         onCancel={() => setPendingRestore(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmUndoRestore}
+        title="복원 직전 상태로 되돌릴까요?"
+        description="가장 최근 백업 복원 직전의 전체 데이터로 현재 데이터를 교체합니다. 되돌린 뒤에는 안전 사본이 삭제됩니다."
+        confirmLabel="되돌리기"
+        tone="danger"
+        busy={busy}
+        onConfirm={() => void handleUndoRestore()}
+        onCancel={() => setConfirmUndoRestore(false)}
       />
     </div>
   );

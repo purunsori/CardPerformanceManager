@@ -15,7 +15,7 @@ export interface CardRecord {
   name: string;
   /** 할인율(표시용), 0~100%, 소수점 첫째 자리까지 */
   rate: number;
-  /** 월 목표 실적(원), 양의 정수 */
+  /** 월 목표 실적(원), 1~999,999,999원 */
   target: number;
   category: Category;
   sortOrder: number;
@@ -42,6 +42,7 @@ export interface MonthlyCardRecord {
   target: number;
   category: Category;
   sortOrder: number;
+  archivedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -115,4 +116,11 @@ export interface BackupFile {
   version: number;
   exportedAt: string;
   data: BackupPayload;
+}
+
+/** 복원 전 전체 데이터를 이 기기에 보관하는 안전 사본. 백업 파일에는 포함하지 않는다. */
+export interface RestoreSafetyRecord {
+  id: string;
+  createdAt: string;
+  backup: BackupFile;
 }

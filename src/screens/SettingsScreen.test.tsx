@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { listActiveCards } from '../db/cardsRepo';
 import { createBackup, serializeBackup } from '../db/backup';
 import { db } from '../db/db';
-import { readActiveMonth } from '../db/metaRepo';
+import { hasRestoreSafetySnapshot } from '../db/backup';
+import { readActiveMonth, readLastBackupAt, writeLastBackupAt } from '../db/metaRepo';
 import { addMonths, isPastMonth, monthLabel, seoulMonthKey } from '../domain/month';
 import { resetAppDatabase, seedMonth } from '../test/fixtures';
 import { renderApp } from '../test/renderApp';
@@ -170,6 +171,7 @@ describe('설정 화면', () => {
     await user.click(screen.getByRole('button', { name: '백업 내려받기' }));
 
     expect(await screen.findByText(/백업 파일을 내려받았습니다/)).toBeInTheDocument();
+    expect(await readLastBackupAt(db)).not.toBeNull();
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(anchorClick).toHaveBeenCalled();
   });
@@ -233,16 +235,35 @@ describe('설정 화면', () => {
     await user.upload(input as HTMLInputElement, file);
 
     const dialog = await screen.findByRole('dialog', { name: '백업으로 복원할까요?' });
-    expect(dialog).toHaveTextContent('카드 1개, 월 1개, 사용 내역 1건');
+    expect(dialog).toHaveTextContent('현재 데이터: 카드 0개, 월 1개');
+    expect(dialog).toHaveTextContent('복원할 데이터: 카드 1개, 월 1개');
+    expect(dialog).toHaveTextContent('사용 내역 1건');
     await user.click(within(dialog).getByRole('button', { name: '복원' }));
 
     expect(await screen.findByText(/복원 완료/)).toBeInTheDocument();
     expect((await db.cards.toArray()).map((card) => card.name)).toEqual(['복원 카드']);
     expect(await db.entries.count()).toBe(1);
     expect(await readActiveMonth(db)).toBe(current);
+    expect(await hasRestoreSafetySnapshot(db)).toBe(true);
+
+    await user.click(await screen.findByRole('button', { name: '복원 직전 상태로 되돌리기' }));
+    const undoDialog = await screen.findByRole('dialog', { name: '복원 직전 상태로 되돌릴까요?' });
+    await user.click(within(undoDialog).getByRole('button', { name: '되돌리기' }));
+    expect(await screen.findByText(/복원 직전 상태로 되돌렸습니다/)).toBeInTheDocument();
+    expect(await db.cards.count()).toBe(0);
+    expect(await db.entries.count()).toBe(0);
+    expect(await hasRestoreSafetySnapshot(db)).toBe(false);
 
     const monthRows = await screen.findByText('현재 작업 월');
     expect(monthRows).toBeInTheDocument();
+  });
+
+  it('마지막 백업이 오래됐으면 권장 안내와 영구 저장 상태를 표시한다', async () => {
+    await writeLastBackupAt(new Date(Date.now() - 8 * 24 * 60 * 60 * 1000), db);
+    renderApp('/settings');
+    expect(await screen.findByText(/마지막 백업 이후 7일이 지났습니다/)).toBeInTheDocument();
+    expect(screen.getByText(/영구 저장소:/)).toBeInTheDocument();
+    expect(screen.getByText(/데이터 보존을 보장하지는 않습니다/)).toBeInTheDocument();
   });
 
   it('등록된 카드가 없으면 순서 목록에 안내를 표시한다', async () => {

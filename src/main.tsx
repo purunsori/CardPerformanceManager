@@ -1,11 +1,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
 import { App } from './App';
 import './index.css';
 
-// service worker는 앱 셸(정적 자산)만 캐시한다. IndexedDB 데이터는 앱 업데이트 후에도 보존된다.
-registerSW({ immediate: true });
+// 서비스 워커 등록과 업데이트 안내는 AppProvider의 안내 컴포넌트가 담당한다.
+// 정적 자산만 캐시하며 IndexedDB 데이터는 업데이트 후에도 보존된다.
 
 const container = document.getElementById('root');
 if (!container) {

@@ -1,6 +1,6 @@
 import {
-  DEFAULT_DINNER_SETTINGS,
   isDinnerSettings,
+  normalizeDinnerSettings,
   type DinnerSettings,
 } from '../domain/dinnerCalculator';
 import { AppError } from '../domain/errors';
@@ -10,7 +10,7 @@ export const DINNER_SETTINGS_ID = 'current';
 
 export async function readDinnerSettings(database: AppDatabase = db): Promise<DinnerSettings> {
   const record = await database.dinnerCalculator.get(DINNER_SETTINGS_ID);
-  return record?.settings ?? { ...DEFAULT_DINNER_SETTINGS };
+  return normalizeDinnerSettings(record?.settings);
 }
 
 export async function saveDinnerChanges(

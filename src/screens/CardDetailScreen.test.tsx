@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { archiveCard } from '../db/cardsRepo';
 import { db } from '../db/db';
 import { addEntry } from '../db/entriesRepo';
 import { writeActiveMonth } from '../db/metaRepo';
@@ -278,5 +279,79 @@ describe('카드 상세 화면', () => {
     await user.click(screen.getByRole('button', { name: '사용금액 추가' }));
     expect(await screen.findByText('5원 추가 완료')).toBeInTheDocument();
     expect(await db.entries.count()).toBe(1);
+  });
+
+  it('목표 직전 금액은 99%로 표시하고 완료로 표시하지 않는다', async () => {
+    await setupCard([99_999]);
+    const summary = screen.getByRole('region', { name: '카드 실적 요약' });
+    expect(within(summary).getByText('99%')).toBeInTheDocument();
+    expect(within(summary).queryByText('목표 달성')).not.toBeInTheDocument();
+  });
+
+  it('진입 시 대상 월을 고정해 앱 복귀 후에도 입력 월이 바뀌지 않는다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '월 고정 카드', target: 100_000 }],
+    });
+    const card = seeded.cards[0]!;
+    const user = userEvent.setup();
+    renderApp(`/cards/${card.id}`);
+    expect(await screen.findByText(new RegExp(`입력 대상 월:.*${current}`))).toBeInTheDocument();
+
+    await writeActiveMonth(addMonths(current, 1), db);
+    fireEvent(document, new Event('visibilitychange'));
+    const input = await screen.findByLabelText('사용금액');
+    await user.type(input, '1000');
+    await user.click(screen.getByRole('button', { name: '사용금액 추가' }));
+
+    expect(await screen.findByText('1,000원 추가 완료')).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`입력 대상 월:.*${current}`))).toBeInTheDocument();
+    expect((await db.entries.toArray())[0]).toMatchObject({ month: current, amount: 1_000 });
+  });
+
+  it('보관된 카드의 기존 내역은 조회·수정·삭제할 수 있지만 새 내역은 표시하지 않는다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '보관 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 10_000 }],
+    });
+    const card = seeded.cards[0]!;
+    await archiveCard(card.id);
+    const user = userEvent.setup();
+    renderApp(`/cards/${card.id}?month=${current}`);
+
+    expect(await screen.findByText(/보관된 카드입니다\./)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '사용금액 추가' })).not.toBeInTheDocument();
+    const entries = screen.getByRole('region', { name: '사용 내역' });
+    expect(within(entries).getByText('10,000원')).toBeInTheDocument();
+
+    await user.click(within(entries).getByRole('button', { name: '10,000원 내역 수정' }));
+    const edit = await screen.findByRole('dialog', { name: '사용금액 수정' });
+    const amount = within(edit).getByLabelText('사용금액');
+    await user.clear(amount);
+    await user.type(amount, '20000');
+    await user.click(within(edit).getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('사용금액을 20,000원으로 수정했습니다.')).toBeInTheDocument();
+
+    await user.click(await within(entries).findByRole('button', { name: '20,000원 내역 삭제' }));
+    await user.click(within(await screen.findByRole('dialog', { name: '사용 내역 삭제' }))
+      .getByRole('button', { name: '삭제' }));
+    expect(await screen.findByText('사용 내역을 삭제했습니다.')).toBeInTheDocument();
+    expect(await db.entries.count()).toBe(0);
+  });
+
+  it('구버전 스냅샷이 없는 기존 내역도 카드 상세에서 복구해 표시한다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '복구 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 30_000 }],
+    });
+    const card = seeded.cards[0]!;
+    await db.monthlyCards.delete([current, card.id]);
+    renderApp(`/cards/${card.id}?month=${current}`);
+
+    const entries = await screen.findByRole('region', { name: '사용 내역' });
+    expect(within(entries).getByText('30,000원')).toBeInTheDocument();
+    expect(within(entries).getByRole('button', { name: '30,000원 내역 수정' })).toBeInTheDocument();
   });
 });

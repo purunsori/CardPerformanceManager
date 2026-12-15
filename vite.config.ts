@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png'],
         manifest: {
           name: '카드 실적 관리',
@@ -39,7 +39,8 @@ export default defineConfig(({ mode }) => {
           globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
           navigateFallback: 'index.html',
           cleanupOutdatedCaches: true,
-          clientsClaim: true,
+          skipWaiting: false,
+          clientsClaim: false,
         },
       }),
     ],

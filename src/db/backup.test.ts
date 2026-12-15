@@ -5,9 +5,15 @@ import { DEFAULT_DINNER_SETTINGS } from '../domain/dinnerCalculator';
 import type { BackupFile } from '../domain/types';
 import {
   backupFileName,
+  countBackupRecords,
   createBackup,
+  getCurrentRecordCounts,
+  getRestoreSafetySnapshot,
+  hasRestoreSafetySnapshot,
+  MAX_BACKUP_BYTES,
   restoreBackup,
   serializeBackup,
+  undoLastRestore,
   validateBackup,
 } from './backup';
 import { createCard, updateCard } from './cardsRepo';
@@ -275,6 +281,43 @@ describe('백업 왕복 복원', () => {
     expect(await listRecurringItems(targetDb)).toEqual([]);
   });
 
+  it('복원 전 안전 사본을 만들고 복원 직전 상태로 되돌린다', async () => {
+    await seed(targetDb);
+    await saveDinnerChanges({ mealPrice: 12_000, teamMembers: 2 }, targetDb);
+    const before = await normalize(targetDb);
+    const beforeDinner = await readDinnerSettings(targetDb);
+
+    await seed(sourceDb);
+    const backup = await createBackup(sourceDb, now);
+    await restoreBackup(backup, targetDb, now);
+    expect(await normalize(targetDb)).toEqual(await normalize(sourceDb));
+    expect(await hasRestoreSafetySnapshot(targetDb)).toBe(true);
+    const safety = await getRestoreSafetySnapshot(targetDb);
+    expect(safety).not.toBeNull();
+    expect(countBackupRecords(safety!.data)).toEqual(await getCurrentRecordCounts(sourceDb));
+
+    const summary = await undoLastRestore(targetDb, now);
+    expect(summary).toMatchObject({ cards: 2, entries: 3 });
+    expect(await normalize(targetDb)).toEqual(before);
+    expect(await readDinnerSettings(targetDb)).toEqual(beforeDinner);
+    expect(await hasRestoreSafetySnapshot(targetDb)).toBe(false);
+    await expect(undoLastRestore(targetDb, now)).rejects.toMatchObject({
+      code: 'NO_RESTORE_SAFETY_SNAPSHOT',
+    });
+  });
+
+  it('안전 사본 저장에 실패하면 복원을 중단하고 기존 데이터를 보존한다', async () => {
+    await seed(targetDb);
+    const before = await normalize(targetDb);
+    await seed(sourceDb);
+    const backup = await createBackup(sourceDb, now);
+    vi.spyOn(targetDb.restoreSafety, 'put').mockRejectedValueOnce(new Error('안전 사본 저장 실패'));
+
+    await expect(restoreBackup(backup, targetDb, now)).rejects.toThrow('안전 사본 저장 실패');
+    expect(await normalize(targetDb)).toEqual(before);
+    expect(await hasRestoreSafetySnapshot(targetDb)).toBe(false);
+  });
+
   it('v3 백업은 계산기 입력값을 복원하고 v1·v2 백업은 기존 입력값을 보존한다', async () => {
     await seed(sourceDb);
     const saved = {
@@ -371,6 +414,20 @@ describe('백업 왕복 복원', () => {
     expect(await targetDb.cards.get(original.id)).toBeDefined();
     expect(await normalize(targetDb)).toEqual(before);
     expect(await listMonthlyCards(current, targetDb)).toHaveLength(1);
+    expect(await hasRestoreSafetySnapshot(targetDb)).toBe(false);
+  });
+
+  it('백업은 단일 읽기 트랜잭션으로 조회한다', async () => {
+    await seed(sourceDb);
+    const modes: string[] = [];
+    const original = sourceDb.transaction.bind(sourceDb);
+    vi.spyOn(sourceDb, 'transaction').mockImplementation(((mode: string, ...rest: unknown[]) => {
+      modes.push(mode);
+      return (original as (...args: unknown[]) => unknown)(mode, ...rest);
+    }) as never);
+    const backup = await createBackup(sourceDb, now);
+    expect(backup.data.cards).toHaveLength(2);
+    expect(modes).toEqual(['r']);
   });
 });
 
@@ -391,6 +448,39 @@ describe('백업 검증', () => {
     expect(validateBackup({ ...backup, app: 'OtherApp' }).ok).toBe(false);
     expect(validateBackup({ ...backup, version: 99 }).ok).toBe(false);
     expect(validateBackup({ ...backup, version: '1' }).ok).toBe(false);
+  });
+
+  it('허용되지 않은 필드는 정규화 과정에서 제거한다', async () => {
+    const backup = await validBackup();
+    const polluted = clone(backup) as unknown as Record<string, unknown>;
+    polluted.secret = '제거되어야 함';
+    const data = polluted.data as Record<string, unknown>;
+    data.unknownData = true;
+    (data.cards as Record<string, unknown>[])[0]!.secret = '제거되어야 함';
+    (data.entries as Record<string, unknown>[])[0]!.tracking = '제거되어야 함';
+    (data.dinnerCalculator as Record<string, unknown>).secret = '제거되어야 함';
+
+    const validated = validateBackup(polluted);
+    expect(validated.ok).toBe(true);
+    if (validated.ok) {
+      expect(validated.value).not.toHaveProperty('secret');
+      expect(validated.value.data).not.toHaveProperty('unknownData');
+      expect(validated.value.data.cards[0]).not.toHaveProperty('secret');
+      expect(validated.value.data.entries[0]).not.toHaveProperty('tracking');
+      expect(validated.value.data.dinnerCalculator).not.toHaveProperty('secret');
+      expect(validated.warnings.join(' ')).toContain('알 수 없는 필드');
+    }
+  });
+
+  it('크기 상한을 초과하는 백업은 거부한다', async () => {
+    const backup = await validBackup();
+    const oversized = {
+      ...backup,
+      data: { ...backup.data, padding: 'x'.repeat(MAX_BACKUP_BYTES) },
+    };
+    const result = validateBackup(oversized);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.join('\n')).toContain('너무 큽니다');
   });
 
   it('필수 목록이 없으면 거부한다', async () => {

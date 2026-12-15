@@ -98,14 +98,6 @@ export function TrashIcon({ className }: IconProps) {
   );
 }
 
-export function CheckIcon({ className }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>
-      <path d="M5 12l5 5L20 7" />
-    </svg>
-  );
-}
-
 export function SunIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>

@@ -1,4 +1,4 @@
-import { hasCardErrors, validateCardValues } from '../domain/card';
+import { validateCardValues } from '../domain/card';
 import { AppError } from '../domain/errors';
 import { parseCardName } from '../domain/money';
 import { compareMonths, seoulMonthKey } from '../domain/month';
@@ -22,6 +22,26 @@ function isEditableMonth(month: string, now: Date): boolean {
   return compareMonths(month, seoulMonthKey(now)) >= 0;
 }
 
+async function editableSnapshotMonths(
+  database: AppDatabase,
+  now: Date,
+  includeActualMonth = false,
+): Promise<string[]> {
+  const actualMonth = seoulMonthKey(now);
+  const activeMonth = await readActiveMonth(database);
+  const targets = new Set<string>();
+
+  if (activeMonth && isEditableMonth(activeMonth, now)) targets.add(activeMonth);
+  if (
+    includeActualMonth &&
+    actualMonth !== activeMonth &&
+    (await database.months.get(actualMonth))
+  ) {
+    targets.add(actualMonth);
+  }
+  return [...targets];
+}
+
 function sortCards(cards: readonly CardRecord[]): CardRecord[] {
   return [...cards].sort(
     (a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt),
@@ -32,9 +52,9 @@ function normalizeInput(input: CardInput): CardInput {
   const name = parseCardName(input.name);
   if (!name.ok) throw new AppError('INVALID_CARD', name.error);
   const errors = validateCardValues({ ...input, name: name.value });
-  if (hasCardErrors(errors)) {
-    const first = errors.name ?? errors.rate ?? errors.target ?? errors.category;
-    throw new AppError('INVALID_CARD', first ?? '카드 정보가 올바르지 않습니다.');
+  const first = errors.name ?? errors.rate ?? errors.target ?? errors.category;
+  if (first) {
+    throw new AppError('INVALID_CARD', first);
   }
   return { ...input, name: name.value };
 }
@@ -91,7 +111,7 @@ export async function createCard(
 
   return database.transaction(
     'rw',
-    [database.cards, database.monthlyCards, database.meta],
+    [database.cards, database.monthlyCards, database.months, database.meta],
     async () => {
       const cards = await database.cards.toArray();
       const maxOrder = cards.reduce((max, card) => Math.max(max, card.sortOrder), -1);
@@ -109,8 +129,23 @@ export async function createCard(
       await database.cards.add(card);
 
       const activeMonth = await readActiveMonth(database);
-      if (activeMonth && isEditableMonth(activeMonth, now)) {
-        await appendSnapshot(database, activeMonth, card, nowIso);
+      const actualMonth = seoulMonthKey(now);
+      // 미래 월이 활성 월이어도 실제 현재 월을 사용할 수 있도록 한다.
+      // 실제 현재 월 기록이 아직 없으면 기존 활성 카드와 함께 한 번만 생성한다.
+      if (
+        activeMonth &&
+        compareMonths(activeMonth, actualMonth) > 0 &&
+        !(await database.months.get(actualMonth))
+      ) {
+        await database.months.add({ month: actualMonth, createdAt: nowIso, source: 'auto' });
+        for (const existingCard of sortCards(
+          (await database.cards.toArray()).filter((item) => item.archivedAt === null),
+        )) {
+          await appendSnapshot(database, actualMonth, existingCard, nowIso);
+        }
+      }
+      for (const month of await editableSnapshotMonths(database, now, true)) {
+        await appendSnapshot(database, month, card, nowIso);
       }
       return card;
     },
@@ -133,7 +168,7 @@ export async function updateCard(
 
   return database.transaction(
     'rw',
-    [database.cards, database.monthlyCards, database.meta],
+    [database.cards, database.monthlyCards, database.months, database.meta],
     async () => {
       const card = await database.cards.get(cardId);
       if (!card) throw new AppError('CARD_NOT_FOUND', '카드를 찾을 수 없습니다.');
@@ -148,9 +183,8 @@ export async function updateCard(
       };
       await database.cards.put(updated);
 
-      const activeMonth = await readActiveMonth(database);
-      if (activeMonth && isEditableMonth(activeMonth, now)) {
-        const snapshot = await database.monthlyCards.get([activeMonth, cardId]);
+      for (const month of await editableSnapshotMonths(database, now)) {
+        const snapshot = await database.monthlyCards.get([month, cardId]);
         if (snapshot) {
           await database.monthlyCards.put({
             ...snapshot,
@@ -161,7 +195,7 @@ export async function updateCard(
             updatedAt: nowIso,
           });
         } else if (card.archivedAt === null) {
-          await appendSnapshot(database, activeMonth, updated, nowIso);
+          await appendSnapshot(database, month, updated, nowIso);
         }
       }
 
@@ -172,8 +206,8 @@ export async function updateCard(
 
 /**
  * 카드 삭제(보관 처리).
- * 활성 월 집계에서 제외하기 위해 활성 월 스냅샷만 제거하고,
- * 과거 월 스냅샷과 모든 사용 내역은 보존한다.
+ * 실제 현재 월과 과거 월 스냅샷, 모든 사용 내역은 보존한다.
+ * 미래 월 스냅샷은 제거해 다음 달부터 새로 포함하지 않으며, 기존 내역은 조회 시 복구한다.
  */
 export async function archiveCard(
   cardId: string,
@@ -193,9 +227,14 @@ export async function archiveCard(
 
       await database.cards.put({ ...card, archivedAt: nowIso, updatedAt: nowIso });
 
-      const activeMonth = await readActiveMonth(database);
-      if (activeMonth && isEditableMonth(activeMonth, now)) {
-        await database.monthlyCards.delete([activeMonth, cardId]);
+      const actualMonth = seoulMonthKey(now);
+      const snapshots = await database.monthlyCards.where('cardId').equals(cardId).toArray();
+      for (const snapshot of snapshots) {
+        if (compareMonths(snapshot.month, actualMonth) > 0) {
+          await database.monthlyCards.delete([snapshot.month, cardId]);
+        } else {
+          await database.monthlyCards.put({ ...snapshot, archivedAt: nowIso, updatedAt: nowIso });
+        }
       }
     },
   );

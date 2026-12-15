@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useApp } from '../app/AppContext';
 import { AmountPad } from '../components/AmountPad';
 import { ErrorBanner } from '../components/Banners';
@@ -24,8 +24,17 @@ export function CardDetailScreen() {
   const { cardId = '' } = useParams<{ cardId: string }>();
   const { ready, bootError, retryBoot, activeMonth, refreshToken, bump } = useApp();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const requested = searchParams.get('month');
-  const month = requested && isValidMonthKey(requested) ? requested : activeMonth;
+  const requestedMonth = requested && isValidMonthKey(requested) ? requested : null;
+  const entryKey = `${cardId}:${location.key}:${searchParams.toString()}`;
+  const [fixedMonth, setFixedMonth] = useState<{ key: string; month: string } | null>(null);
+  useEffect(() => {
+    if (fixedMonth?.key === entryKey) return;
+    const month = requestedMonth ?? activeMonth;
+    if (month) setFixedMonth({ key: entryKey, month });
+  }, [entryKey, fixedMonth?.key, requestedMonth, activeMonth]);
+  const month = fixedMonth?.key === entryKey ? fixedMonth.month : requestedMonth ?? activeMonth;
   const { loading, data, error } = useMonthView(ready ? month : null, refreshToken);
 
   const [pendingDelete, setPendingDelete] = useState<EntryRecord | null>(null);
@@ -55,9 +64,10 @@ export function CardDetailScreen() {
 
   const card = data?.summary.cards.find((item) => item.cardId === cardId);
   const entries = data ? data.entries.filter((entry) => entry.cardId === cardId) : [];
-  // 사용금액은 월과 관계없이 수정할 수 있고, 카드 설정은 현재 작업 월에서만 바꾼다.
+  // 기존 내역은 월과 관계없이 수정할 수 있고, 카드 설정은 현재 작업 월에서만 바꾼다.
   const canEditEntries = month !== null;
-  const canEditCardSettings = month !== null && month === activeMonth;
+  const canAddEntries = canEditEntries && card !== undefined && !card.archived;
+  const canEditCardSettings = month !== null && month === activeMonth && !card?.archived;
   const theme = card ? CATEGORY_THEME[card.category] : null;
   const monthQuery = month ? `?month=${month}` : '';
 
@@ -96,7 +106,7 @@ export function CardDetailScreen() {
       <SkipLink />
       <ScreenHeader
         title={card?.name ?? '카드 상세'}
-        subtitle={month ? monthLabel(month) : undefined}
+        subtitle={month ? `입력 대상 월: ${monthLabel(month)} (${month})` : undefined}
         fallbackTo="/"
         action={
           canEditCardSettings && card ? (
@@ -181,7 +191,10 @@ export function CardDetailScreen() {
               ) : null}
             </section>
 
-            {canEditEntries ? <AmountPad onAdd={handleAdd} /> : null}
+            {canAddEntries ? <AmountPad onAdd={handleAdd} /> : null}
+            {card.archived ? (
+              <p className="hint">보관된 카드입니다. 기존 사용 내역은 조회·수정·삭제할 수 있지만 새 내역은 등록할 수 없습니다.</p>
+            ) : null}
 
             {feedback ? (
               <p

@@ -492,7 +492,8 @@ test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async (
     buffer: Buffer.from(JSON.stringify(backup)),
   });
   const dialog = page.getByRole('dialog', { name: '백업으로 복원할까요?' });
-  await expect(dialog).toContainText('카드 1개, 월 1개, 사용 내역 0건');
+  await expect(dialog).toContainText('복원할 데이터: 카드 1개, 월 1개, 월별 카드 1개, 사용 내역 0건');
+  await expect(dialog).toContainText('현재 데이터: 카드 2개');
   await dialog.getByRole('button', { name: '복원' }).click();
   await expect(page.getByText(/복원 완료/)).toBeVisible();
 
@@ -777,6 +778,8 @@ test('서비스 워커가 새 버전으로 교체되어도 저장된 실적과 �
     await page.goto(new URL('#/settings', release).href);
     await page.getByRole('radiogroup', { name: '글자 크기' }).getByText('매우 크게', { exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-font-size', '130');
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-font-size', '130');
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
     await expect.poll(() => [...versions.values()]).toContain('activated');
     const initialVersions = new Set(versions.keys());
@@ -786,7 +789,11 @@ test('서비스 워커가 새 버전으로 교체되어도 저장된 실적과 �
       const registration = await navigator.serviceWorker.ready;
       await registration.update();
     });
-    await expect.poll(() => [...versions].filter(([id]) => !initialVersions.has(id)).map(([, status]) => status))
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const prompt = page.getByRole('region', { name: '앱 업데이트' });
+    await expect(prompt).toBeVisible();
+    await prompt.getByRole('button', { name: '지금 업데이트' }).click();
+    await expect.poll(() => [...versions].filter(([id]) => !initialVersions.has(id)).map(([, status]) => status), { timeout: 20_000 })
       .toContain('activated');
     await page.goto(release.href);
     await page.reload();

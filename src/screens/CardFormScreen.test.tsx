@@ -20,18 +20,27 @@ describe('카드 등록/수정 화면', () => {
     await screen.findByRole('heading', { level: 1, name: '카드 추가' });
     await user.type(screen.getByLabelText('카드 이름'), '신규 카드');
     await user.click(screen.getByLabelText('선택'));
-    await user.type(screen.getByLabelText('할인율 (%)'), '15');
+    const rateInput = screen.getByRole('spinbutton', { name: '할인율 (%)' });
+    expect(rateInput).toHaveAttribute('inputmode', 'decimal');
+    expect(rateInput).toHaveAttribute('step', '0.1');
+    await user.type(rateInput, '1.55');
     await user.type(screen.getByLabelText('월 목표 실적 (원)'), '300000');
+    await user.click(screen.getByRole('button', { name: '카드 추가' }));
+    expect(screen.getByText(/소수점 첫째 자리까지/)).toBeInTheDocument();
+    expect(await db.cards.count()).toBe(0);
+    await user.clear(rateInput);
+    await user.type(rateInput, '1.5');
     await user.click(screen.getByRole('button', { name: '카드 추가' }));
 
     expect(await screen.findByRole('heading', { level: 1, name: '신규 카드' })).toBeInTheDocument();
+    expect(screen.getByText('할인율 1.5%')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: '사용금액 추가' })).toBeInTheDocument();
 
     const cards = await db.cards.toArray();
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({
       name: '신규 카드',
-      rate: 15,
+      rate: 1.5,
       target: 300_000,
       category: 'optional',
       archivedAt: null,
@@ -39,7 +48,7 @@ describe('카드 등록/수정 화면', () => {
 
     const snapshots = await db.monthlyCards.toArray();
     expect(snapshots).toHaveLength(1);
-    expect(snapshots[0]).toMatchObject({ month: current, target: 300_000, category: 'optional' });
+    expect(snapshots[0]).toMatchObject({ month: current, rate: 1.5, target: 300_000, category: 'optional' });
   });
 
   it('필수 항목이 비어 있으면 오류를 표시하고 저장하지 않는다', async () => {
@@ -58,7 +67,7 @@ describe('카드 등록/수정 화면', () => {
   it('카드 설정을 수정하면 현재 월 스냅샷과 기본 설정이 갱신된다', async () => {
     const { cards } = await seedMonth({
       month: current,
-      cards: [{ name: '수정 카드', target: 100_000 }],
+      cards: [{ name: '수정 카드', target: 100_000, rate: 2.5 }],
     });
     const card = cards[0]!;
     const user = userEvent.setup();
@@ -69,15 +78,17 @@ describe('카드 등록/수정 화면', () => {
     const targetInput = await screen.findByLabelText('월 목표 실적 (원)');
     await user.clear(targetInput);
     await user.type(targetInput, '250000');
-    await user.clear(screen.getByLabelText('할인율 (%)'));
-    await user.type(screen.getByLabelText('할인율 (%)'), '30');
+    const rateInput = screen.getByRole('spinbutton', { name: '할인율 (%)' });
+    expect(rateInput).toHaveValue(2.5);
+    await user.clear(rateInput);
+    await user.type(rateInput, '3.7');
     await user.click(screen.getByRole('button', { name: '저장' }));
 
     expect(await screen.findByRole('heading', { level: 1, name: '수정 카드' })).toBeInTheDocument();
     const stored = await db.cards.get(card.id);
-    expect(stored).toMatchObject({ target: 250_000, rate: 30 });
+    expect(stored).toMatchObject({ target: 250_000, rate: 3.7 });
     const snapshot = await db.monthlyCards.get([current, card.id]);
-    expect(snapshot).toMatchObject({ target: 250_000, rate: 30 });
+    expect(snapshot).toMatchObject({ target: 250_000, rate: 3.7 });
   });
 
   it('카드 삭제는 확인 후 보관 처리하고 사용 내역은 보존한다', async () => {

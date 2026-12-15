@@ -8,7 +8,16 @@ import { SkipLink } from '../components/SkipLink';
 import { archiveCard, createCard, getCard, updateCard } from '../db/cardsRepo';
 import type { CardFieldErrors } from '../domain/card';
 import { toErrorMessage } from '../domain/errors';
-import { formatWon, parseCardName, parseMoneyInput, parseRateInput } from '../domain/money';
+import {
+  formatWon,
+  MAX_RATE,
+  parseCardName,
+  parseMoneyInput,
+  parseRateInput,
+  RATE_STEP,
+  RATE_VALIDATION_MESSAGE,
+  type ParseResult,
+} from '../domain/money';
 import type { Category } from '../domain/types';
 import { CATEGORIES, CATEGORY_LABELS } from '../domain/types';
 
@@ -19,7 +28,7 @@ export function CardFormScreen({ mode }: { mode: 'create' | 'edit' }) {
   const { bump } = useApp();
 
   const [name, setName] = useState('');
-  const [rate, setRate] = useState('');
+  const [initialRate, setInitialRate] = useState('');
   const [target, setTarget] = useState('');
   const [category, setCategory] = useState<Category>('required');
   const [errors, setErrors] = useState<CardFieldErrors>({});
@@ -30,6 +39,7 @@ export function CardFormScreen({ mode }: { mode: 'create' | 'edit' }) {
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const savingRef = useRef(false);
+  const rateInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (mode !== 'edit') return;
@@ -45,7 +55,7 @@ export function CardFormScreen({ mode }: { mode: 'create' | 'edit' }) {
           return;
         }
         setName(card.name);
-        setRate(String(card.rate));
+        setInitialRate(String(card.rate));
         setTarget(String(card.target));
         setCategory(card.category);
         setLoading(false);
@@ -66,7 +76,10 @@ export function CardFormScreen({ mode }: { mode: 'create' | 'edit' }) {
     if (savingRef.current) return;
 
     const nameResult = parseCardName(name);
-    const rateResult = parseRateInput(rate);
+    const rateInput = rateInputRef.current;
+    const rateResult: ParseResult = rateInput?.validity.badInput
+      ? { ok: false, error: RATE_VALIDATION_MESSAGE }
+      : parseRateInput(rateInput?.value ?? '');
     const targetResult = parseMoneyInput(target);
     const nextErrors: CardFieldErrors = {};
     if (!nameResult.ok) nextErrors.name = nameResult.error;
@@ -211,17 +224,20 @@ export function CardFormScreen({ mode }: { mode: 'create' | 'edit' }) {
                 </label>
                 <input
                   id="card-rate"
-                  type="text"
-                  inputMode="numeric"
-                  value={rate}
-                  onChange={(event) => setRate(event.target.value.replace(/\D/g, '').slice(0, 3))}
+                  ref={rateInputRef}
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  max={MAX_RATE}
+                  step={RATE_STEP}
+                  defaultValue={initialRate}
                   placeholder="0"
                   aria-invalid={errors.rate ? true : undefined}
                   aria-describedby={errors.rate ? 'card-rate-error' : 'card-rate-help'}
                   className="field-input mt-1"
                 />
                 <p id="card-rate-help" className="hint mt-1">
-                  0~100 사이 정수. 표시용이며 실제 할인액은 계산하지 않습니다.
+                  0~100%, 0.1 단위로 입력합니다. 표시용이며 실제 할인액은 계산하지 않습니다.
                 </p>
                 {errors.rate ? (
                   <p

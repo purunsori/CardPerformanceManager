@@ -43,13 +43,14 @@ describe('parseMoneyInput', () => {
 });
 
 describe('parseRateInput', () => {
-  it('0~100 정수를 허용한다', () => {
-    expect(parseRateInput('0')).toEqual({ ok: true, value: 0 });
-    expect(parseRateInput('100')).toEqual({ ok: true, value: 100 });
-    expect(parseRateInput(' 15 ')).toEqual({ ok: true, value: 15 });
+  it.each([
+    ['0', 0], ['.5', 0.5], ['1.5', 1.5], [' 15 ', 15],
+    ['99.9', 99.9], ['100', 100], ['100.0', 100],
+  ])('%s를 할인율 %s로 읽는다', (raw, value) => {
+    expect(parseRateInput(raw)).toEqual({ ok: true, value });
   });
 
-  it.each(['', '101', '-1', '1.5', 'abc', '1000'])('범위를 벗어난 값을 거부한다: %s', (raw) => {
+  it.each(['', '101', '-1', '1.55', '1.50', '100.1', '1e1', '1 5', 'abc', '1000'])('잘못된 입력을 거부한다: %s', (raw) => {
     expect(parseRateInput(raw).ok).toBe(false);
   });
 });

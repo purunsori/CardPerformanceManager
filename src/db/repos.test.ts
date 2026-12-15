@@ -128,41 +128,45 @@ describe('카드 CRUD', () => {
 
   it('현재 월 카드 설정 변경은 현재 월 스냅샷과 기본 설정에 반영되고 과거 월은 보존된다', async () => {
     await writeActiveMonth(previous, database);
-    const card = await createCard(cardInput, { now }, database);
+    const card = await createCard({ ...cardInput, rate: 1.5 }, { now }, database);
     await ensureMonth(previous, { source: 'manual', now }, database);
 
     await writeActiveMonth(current, database);
     await ensureMonth(current, { now }, database);
 
-    await updateCard(card.id, { name: '변경 카드', rate: 30, target: 300_000, category: 'optional' }, { now }, database);
+    await updateCard(card.id, { name: '변경 카드', rate: 3.7, target: 300_000, category: 'optional' }, { now }, database);
 
     expect(await getCard(card.id, database)).toMatchObject({
       name: '변경 카드',
-      rate: 30,
+      rate: 3.7,
       target: 300_000,
       category: 'optional',
     });
     expect(await getMonthlyCard(current, card.id, database)).toMatchObject({
       name: '변경 카드',
-      rate: 30,
+      rate: 3.7,
       target: 300_000,
       category: 'optional',
     });
     expect(await getMonthlyCard(previous, card.id, database)).toMatchObject({
       name: '기본 카드',
-      rate: 10,
+      rate: 1.5,
       target: 100_000,
       category: 'required',
     });
+    await ensureMonth(next, { source: 'manual', now }, database);
+    expect(await getMonthlyCard(next, card.id, database)).toMatchObject({ rate: 3.7 });
   });
 
   it('잘못된 카드 입력을 거부한다', async () => {
     await expect(createCard({ ...cardInput, name: '  ' }, { now }, database)).rejects.toMatchObject({
       code: 'INVALID_CARD',
     });
-    await expect(createCard({ ...cardInput, rate: 101 }, { now }, database)).rejects.toMatchObject({
-      code: 'INVALID_CARD',
-    });
+    for (const rate of [101, 1.55, 0.30000000000000004, Number.NaN]) {
+      await expect(createCard({ ...cardInput, rate }, { now }, database)).rejects.toMatchObject({
+        code: 'INVALID_CARD',
+      });
+    }
     await expect(createCard({ ...cardInput, target: 0 }, { now }, database)).rejects.toMatchObject({
       code: 'INVALID_CARD',
     });

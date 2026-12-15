@@ -2,6 +2,9 @@ import { AppError } from './errors';
 
 /** 입력 가능한 금액 상한(원). 합계는 별도로 안전 정수 범위를 검사한다. */
 export const MAX_AMOUNT = 999_999_999;
+export const MAX_RATE = 100;
+export const RATE_STEP = 0.1;
+export const RATE_VALIDATION_MESSAGE = '할인율은 0~100% 사이에서 소수점 첫째 자리까지 입력해 주세요.';
 
 export type ParseResult = { ok: true; value: number } | { ok: false; error: string };
 
@@ -38,14 +41,22 @@ export function parseMoneyInput(raw: string): ParseResult {
   return { ok: true, value };
 }
 
+export function isValidRate(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    value >= 0 &&
+    value <= MAX_RATE &&
+    value === Math.round(value * 10) / 10
+  );
+}
+
 export function parseRateInput(raw: string): ParseResult {
-  const normalized = raw.trim().replace(/[\s,]/g, '');
-  if (normalized.length === 0) return { ok: false, error: '할인율을 입력해 주세요.' };
-  if (!/^\d{1,3}$/.test(normalized)) {
-    return { ok: false, error: '할인율은 0~100 사이 정수로 입력해 주세요.' };
+  const text = raw.trim();
+  if (text.length === 0) return { ok: false, error: '할인율을 입력해 주세요.' };
+  const value = Number(text);
+  if (!/^(?:\d+(?:\.\d)?|\.\d)$/.test(text) || !isValidRate(value)) {
+    return { ok: false, error: RATE_VALIDATION_MESSAGE };
   }
-  const value = Number(normalized);
-  if (value > 100) return { ok: false, error: '할인율은 0~100 사이 정수로 입력해 주세요.' };
   return { ok: true, value };
 }
 

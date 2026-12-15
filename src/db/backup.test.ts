@@ -10,12 +10,12 @@ import {
   serializeBackup,
   validateBackup,
 } from './backup';
-import { createCard } from './cardsRepo';
+import { createCard, updateCard } from './cardsRepo';
 import { AppDatabase } from './db';
 import { readDinnerSettings, saveDinnerChanges } from './dinnerRepo';
 import { addEntry } from './entriesRepo';
 import { readActiveMonth, writeActiveMonth } from './metaRepo';
-import { ensureMonth, listMonthlyCards } from './monthsRepo';
+import { ensureMonth, getMonthlyCard, listMonthlyCards } from './monthsRepo';
 import {
   completeRecurringItem,
   createRecurringItem,
@@ -231,6 +231,24 @@ describe('백업 왕복 복원', () => {
     expect(await listMonthCompletions(current, targetDb)).toEqual(
       await listMonthCompletions(current, sourceDb),
     );
+    expect(await normalize(targetDb)).toEqual(await normalize(sourceDb));
+  });
+
+  it('카드와 월별 스냅샷의 할인율을 JSON 백업과 복원에서 보존한다', async () => {
+    await seed(sourceDb);
+    const card = await createCard(
+      { name: '소수 할인율 카드', rate: 1.5, target: 100_000, category: 'required' }, { now }, sourceDb,
+    );
+    const next = addMonths(current, 1);
+    await writeActiveMonth(next, sourceDb);
+    await ensureMonth(next, { source: 'manual', now }, sourceDb);
+    await updateCard(card.id, { ...card, rate: 3.7 }, { now }, sourceDb);
+    const raw: unknown = JSON.parse(serializeBackup(await createBackup(sourceDb, now)));
+
+    await restoreBackup(raw, targetDb, now);
+    expect(await targetDb.cards.get(card.id)).toMatchObject({ rate: 3.7 });
+    expect(await getMonthlyCard(current, card.id, targetDb)).toMatchObject({ rate: 1.5 });
+    expect(await getMonthlyCard(next, card.id, targetDb)).toMatchObject({ rate: 3.7 });
     expect(await normalize(targetDb)).toEqual(await normalize(sourceDb));
   });
 
@@ -466,6 +484,14 @@ describe('백업 검증', () => {
     const badRate = clone(backup);
     badRate.data.cards[0]!.rate = 101;
     expect(validateBackup(badRate).ok).toBe(false);
+
+    const tooPreciseCard = clone(backup);
+    tooPreciseCard.data.cards[0]!.rate = 1.55;
+    expect(validateBackup(tooPreciseCard).ok).toBe(false);
+
+    const tooPreciseSnapshot = clone(backup);
+    tooPreciseSnapshot.data.monthlyCards[0]!.rate = 1.55;
+    expect(validateBackup(tooPreciseSnapshot).ok).toBe(false);
 
     const badTarget = clone(backup);
     badTarget.data.cards[0]!.target = 0;

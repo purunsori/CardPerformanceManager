@@ -1,6 +1,6 @@
 import { DEFAULT_DINNER_SETTINGS, isDinnerSettings } from '../domain/dinnerCalculator';
 import { AppError } from '../domain/errors';
-import { isValidAmount } from '../domain/money';
+import { isValidAmount, isValidRate, RATE_VALIDATION_MESSAGE } from '../domain/money';
 import {
   isValidMonthKey,
   maxMonth,
@@ -86,8 +86,8 @@ function validateCard(raw: unknown, index: number, context: ValidationContext): 
     pushError(context, `${label}: 이름은 1~30자여야 합니다.`);
     valid = false;
   }
-  if (typeof raw.rate !== 'number' || !Number.isInteger(raw.rate) || raw.rate < 0 || raw.rate > 100) {
-    pushError(context, `${label}: 할인율은 0~100 정수여야 합니다.`);
+  if (!isValidRate(raw.rate)) {
+    pushError(context, `${label}: ${RATE_VALIDATION_MESSAGE}`);
     valid = false;
   }
   if (!isValidAmount(raw.target)) {
@@ -158,8 +158,8 @@ function validateMonthlyCard(
     pushError(context, `${label}: 이름은 1~30자여야 합니다.`);
     valid = false;
   }
-  if (typeof raw.rate !== 'number' || !Number.isInteger(raw.rate) || raw.rate < 0 || raw.rate > 100) {
-    pushError(context, `${label}: 할인율은 0~100 정수여야 합니다.`);
+  if (!isValidRate(raw.rate)) {
+    pushError(context, `${label}: ${RATE_VALIDATION_MESSAGE}`);
     valid = false;
   }
   if (!isValidAmount(raw.target)) {

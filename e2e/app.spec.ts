@@ -236,8 +236,36 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
   await expect(page.getByText('미완료')).toBeVisible();
 });
 
+test('카드 할인율을 소수점 한 자리로 등록·수정하고 메인과 상세에 표시한다', async ({ page }) => {
+  await page.goto('./#/cards/new');
+  await page.getByLabel('카드 이름').fill('소수 할인 카드');
+  await page.getByLabel('월 목표 실적 (원)').fill('50000');
+  const rate = page.getByRole('spinbutton', { name: '할인율 (%)' });
+  await expect(rate).toHaveAttribute('inputmode', 'decimal');
+  await expect(rate).toHaveAttribute('step', '0.1');
+  await rate.pressSequentially('1.55');
+  await page.getByRole('button', { name: '카드 추가' }).click();
+  await expect(page.getByText(/소수점 첫째 자리까지/)).toBeVisible();
+  await rate.fill('');
+  await rate.pressSequentially('1.5');
+  await page.getByRole('button', { name: '카드 추가' }).click();
+  await expect(page.getByText('할인율 1.5%', { exact: true })).toBeVisible();
+  await page.goto('./');
+  await expect(page.getByRole('link', { name: '소수 할인 카드 상세 보기' })).toContainText('할인율 1.5%');
+  await page.getByRole('link', { name: '소수 할인 카드 상세 보기' }).click();
+  await page.getByRole('link', { name: '카드 설정 수정' }).click();
+  await expect(rate).toHaveValue('1.5');
+  await rate.fill('5.0');
+  await page.getByRole('button', { name: '저장' }).click();
+  await expect(page.getByText('할인율 5%', { exact: true })).toBeVisible();
+});
+
 test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async ({ page }) => {
   await createCard(page, '백업 카드', '50000');
+  await page.getByRole('link', { name: '카드 설정 수정' }).click();
+  await page.getByLabel('할인율 (%)').fill('2.7');
+  await page.getByRole('button', { name: '저장' }).click();
+  await expect(page.getByText('할인율 2.7%', { exact: true })).toBeVisible();
 
   await page.goto('./#/dinner-calculator');
   await page.getByRole('textbox', { name: '팀비' }).fill('25000');
@@ -256,11 +284,16 @@ test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async (
   const backup = JSON.parse(await readFile(path as string, 'utf8')) as {
     app: string;
     version: number;
-    data: { cards: { name: string }[]; dinnerCalculator: { teamFund: number } };
+    data: {
+      cards: { name: string; rate: number }[];
+      monthlyCards: { rate: number }[];
+      dinnerCalculator: { teamFund: number };
+    };
   };
   expect(backup.app).toBe('CardPerformanceManager');
   expect(backup.version).toBe(3);
-  expect(backup.data.cards.map((card) => card.name)).toEqual(['백업 카드']);
+  expect(backup.data.cards).toMatchObject([{ name: '백업 카드', rate: 2.7 }]);
+  expect(backup.data.monthlyCards).toMatchObject([{ rate: 2.7 }]);
   expect(backup.data.dinnerCalculator.teamFund).toBe(25000);
 
   // 카드를 하나 더 만든 뒤 백업으로 되돌린다.
@@ -289,7 +322,7 @@ test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async (
   await expect(page.getByText(/복원 완료/)).toBeVisible();
 
   await page.goto('./');
-  await expect(page.getByRole('link', { name: '백업 카드 상세 보기' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '백업 카드 상세 보기' })).toContainText('할인율 2.7%');
   await expect(page.getByText('복원 후 사라질 카드')).toHaveCount(0);
   await page.getByRole('link', { name: '팀 저녁식대 계산기' }).click();
   await expect(page.getByRole('textbox', { name: '팀비' })).toHaveValue('25000');

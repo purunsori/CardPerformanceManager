@@ -13,7 +13,7 @@ export const CATEGORY_LABELS: Record<Category, string> = {
 export interface CardRecord {
   id: string;
   name: string;
-  /** 할인율(표시용), 0~100 정수 */
+  /** 할인율(표시용), 0~100%, 소수점 첫째 자리까지 */
   rate: number;
   /** 월 목표 실적(원), 양의 정수 */
   target: number;

@@ -73,7 +73,7 @@ export function DinnerCalculatorScreen() {
       type="text"
       inputMode="numeric"
       autoComplete="off"
-      className="field-input w-[clamp(6rem,33vw,8.5rem)] shrink-0 px-1 text-right tabular"
+      className="field-input w-[clamp(6rem,33vw,8.5rem)] shrink-0 px-0.5 text-right tabular"
       value={String(value)}
       aria-invalid={invalidField === field}
       aria-describedby={invalidField === field ? 'dinner-input-error' : undefined}

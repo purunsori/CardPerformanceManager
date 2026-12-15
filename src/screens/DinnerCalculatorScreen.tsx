@@ -73,7 +73,7 @@ export function DinnerCalculatorScreen() {
       type="text"
       inputMode="numeric"
       autoComplete="off"
-      className="field-input min-w-0 flex-1 px-1.5 text-right tabular"
+      className="field-input min-w-0 flex-1 px-1 text-right tabular"
       value={String(value)}
       aria-invalid={invalidField === field}
       aria-describedby={invalidField === field ? 'dinner-input-error' : undefined}
@@ -125,7 +125,7 @@ export function DinnerCalculatorScreen() {
                 </p>
               </div>
               {DINNER_AMOUNTS.map(({ field, label }) => (
-                <div key={field} className="flex items-center gap-1.5">
+                <div key={field} className="flex items-center gap-1">
                   <label htmlFor={`dinner-${field}`} className="label shrink-0 whitespace-nowrap">{label}</label>
                   {numberInput(field, settings[field])}
                   <span className="hint shrink-0">원</span>
@@ -138,7 +138,7 @@ export function DinnerCalculatorScreen() {
               {DINNER_GROUPS.map(({ field, label }) => {
                 const count = settings[field];
                 return (
-                  <div key={field} className="flex items-center gap-1.5">
+                  <div key={field} className="flex items-center gap-1">
                     <label htmlFor={`dinner-${field}`} className="label shrink-0 whitespace-nowrap">{label}</label>
                     <div className="flex min-w-0 flex-1 items-center gap-1.5">
                       <button

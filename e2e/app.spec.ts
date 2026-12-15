@@ -600,7 +600,6 @@ test('계산기 입력은 한 줄로 배치되고 결과 영역은 기존 스타
           expect(Math.abs(centerY(labelBox!) - centerY(inputBox!))).toBeLessThan(2);
           expect(Math.abs(centerY(unitBox!) - centerY(inputBox!))).toBeLessThan(2);
           expect(inputBox!.x - (labelBox!.x + labelBox!.width)).toBeGreaterThanOrEqual(-0.5);
-          expect(inputBox!.x - (labelBox!.x + labelBox!.width)).toBeLessThanOrEqual(12);
           expect(unitBox!.x).toBeGreaterThanOrEqual(inputBox!.x + inputBox!.width - 0.5);
           expect(inputBox!.height).toBeGreaterThanOrEqual(44);
           expect(await input.evaluate((element) => getComputedStyle(element).textAlign)).toBe('right');
@@ -634,7 +633,6 @@ test('계산기 입력은 한 줄로 배치되고 결과 영역은 기존 스타
           expect(Math.abs(centerY(minusBox!) - centerY(inputBox!))).toBeLessThan(2);
           expect(Math.abs(centerY(plusBox!) - centerY(inputBox!))).toBeLessThan(2);
           expect(minusBox!.x - (labelBox!.x + labelBox!.width)).toBeGreaterThanOrEqual(-0.5);
-          expect(minusBox!.x - (labelBox!.x + labelBox!.width)).toBeLessThanOrEqual(12);
           expect(minusBox!.width).toBeGreaterThanOrEqual(44);
           expect(plusBox!.width).toBeGreaterThanOrEqual(44);
           expect(inputBox!.height).toBeGreaterThanOrEqual(44);
@@ -673,6 +671,24 @@ test('계산기 입력은 한 줄로 배치되고 결과 영역은 기존 스타
           expect(Math.abs(labelX - alignment.countHeadingX)).toBeLessThan(1);
         }
         expect(alignment.aligns.every((align) => align === 'left' || align === 'start')).toBe(true);
+
+        const rightAlignment = await page.evaluate(() => {
+          const contentRight = (section: HTMLElement) => {
+            const rect = section.getBoundingClientRect();
+            return rect.right - parseFloat(getComputedStyle(section).paddingRight);
+          };
+          const amounts = document.querySelector<HTMLElement>('[aria-labelledby="dinner-amounts"]')!;
+          const counts = document.querySelector<HTMLElement>('[aria-labelledby="dinner-counts"]')!;
+          const units = [...amounts.querySelectorAll('span')].filter((el) => el.textContent === '원');
+          const pluses = [...counts.querySelectorAll('button')].filter((el) => el.textContent === '+');
+          return {
+            amountDiffs: units.map((el) => contentRight(amounts) - el.getBoundingClientRect().right),
+            countDiffs: pluses.map((el) => contentRight(counts) - el.getBoundingClientRect().right),
+          };
+        });
+        for (const diff of [...rightAlignment.amountDiffs, ...rightAlignment.countDiffs]) {
+          expect(Math.abs(diff)).toBeLessThan(1.5);
+        }
 
         await expect(results).toHaveClass('panel space-y-3');
         await expect(results.getByRole('heading', { name: '계산 결과' })).toHaveClass('text-sm font-bold');

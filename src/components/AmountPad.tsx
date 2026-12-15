@@ -88,7 +88,7 @@ export function AmountPad({ onAdd, disabled = false }: AmountPadProps) {
 
   return (
     <section aria-labelledby="amount-heading" className="panel">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="amount-heading" className="text-sm font-bold">
           사용금액 입력
         </h2>

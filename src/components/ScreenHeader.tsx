@@ -34,8 +34,8 @@ export function ScreenHeader({ title, subtitle, fallbackTo = '/', action }: Scre
       <div className="flex items-center gap-1">
         <BackButton fallbackTo={fallbackTo} />
         <div className="min-w-0 flex-1 px-1">
-          <h1 className="truncate text-lg font-bold">{title}</h1>
-          {subtitle ? <p className="truncate text-xs text-slate-500 dark:text-slate-400">{subtitle}</p> : null}
+          <h1 className="text-xl font-bold">{title}</h1>
+          {subtitle ? <p className="hint">{subtitle}</p> : null}
         </div>
         {action}
       </div>

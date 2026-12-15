@@ -296,22 +296,22 @@ export function RecurringScreen() {
         {showContent && month ? (
           <>
             <section aria-label="정기 결제 요약" className="panel">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold">이 달의 정기 결제</h2>
                 <span className="badge bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
                   {monthLabel(month)}
                 </span>
               </div>
-              <dl className="mt-3 grid grid-cols-3 gap-2">
+              <dl className="metric-grid mt-3 gap-2">
                 <div className="rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60">
                   <dt className="hint">전체 예정 금액</dt>
-                  <dd className="tabular mt-1 break-words text-sm font-bold">
+                  <dd className="tabular mt-1 text-base font-bold">
                     {scheduledSum.ok ? formatWon(scheduledSum.value) : '계산 불가'}
                   </dd>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60">
                   <dt className="hint">완료 금액</dt>
-                  <dd className="tabular mt-1 break-words text-sm font-bold text-indigo-600 dark:text-indigo-400">
+                  <dd className="tabular mt-1 text-base font-bold text-indigo-600 dark:text-indigo-400">
                     {completedSum.ok ? formatWon(completedSum.value) : '계산 불가'}
                   </dd>
                 </div>

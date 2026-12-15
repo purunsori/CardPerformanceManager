@@ -19,7 +19,7 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="truncate text-base font-bold">{card.name}</h3>
+            <h3 className="min-w-0 text-lg font-bold">{card.name}</h3>
             {card.completed ? (
               <span className="badge bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
                 완료
@@ -34,20 +34,20 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
         <ChevronRightIcon className="mt-1 h-5 w-5 shrink-0 text-slate-400" />
       </div>
 
-      <dl className="mt-3 grid grid-cols-3 gap-1 text-sm">
+      <dl className="metric-grid mt-3 gap-2 text-sm">
         <div>
           <dt className="hint">목표</dt>
           <dd className="tabular font-semibold">{formatWon(card.target)}</dd>
         </div>
         <div>
           <dt className="hint">누적</dt>
-          <dd className="tabular font-semibold text-indigo-600 dark:text-indigo-400">
+          <dd className="tabular text-base font-bold text-indigo-600 dark:text-indigo-400">
             {formatWon(card.cumulative)}
           </dd>
         </div>
         <div>
           <dt className="hint">잔액</dt>
-          <dd className="tabular font-semibold text-emerald-600 dark:text-emerald-400">
+          <dd className="tabular text-base font-bold text-emerald-600 dark:text-emerald-400">
             {formatWon(card.balance)}
           </dd>
         </div>
@@ -60,7 +60,7 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
           className="mt-0 flex-1"
           barClassName={theme.progress}
         />
-        <span className="tabular w-10 text-right text-xs font-semibold">
+        <span className="tabular shrink-0 text-right text-xs font-semibold">
           {progressPercent(card.progress)}%
         </span>
       </div>

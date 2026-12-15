@@ -140,9 +140,9 @@ export function DinnerCalculatorScreen() {
               {DINNER_GROUPS.map(({ field, label }) => {
                 const count = settings[field];
                 return (
-                  <div key={field} className="flex items-center justify-between gap-2">
-                    <label htmlFor={`dinner-${field}`} className="label shrink-0">{label}</label>
-                    <div className="flex min-w-0 items-center gap-1.5">
+                  <div key={field}>
+                    <label htmlFor={`dinner-${field}`} className="label">{label}</label>
+                    <div className="mt-1 flex items-center gap-1.5">
                       <button
                         type="button"
                         className="btn-secondary min-h-11 min-w-11 px-2"
@@ -171,7 +171,7 @@ export function DinnerCalculatorScreen() {
               <h2 id="dinner-results" className="text-sm font-bold">계산 결과</h2>
               <p className="tabular break-words text-sm font-semibold">{result.people}</p>
               <p className="hint">{result.unit}</p>
-              <p className="tabular break-words text-lg font-bold">{result.total}</p>
+              <p className="tabular text-xl font-bold">{result.total}</p>
               <p className="tabular break-words text-sm">{result.amounts}</p>
               <button type="button" className="btn-primary w-full" onClick={() => void copyReport()}>
                 보고용 텍스트 복사

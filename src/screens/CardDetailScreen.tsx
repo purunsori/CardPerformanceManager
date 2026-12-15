@@ -212,7 +212,7 @@ export function CardDetailScreen() {
                   {entries.map((entry) => (
                     <li key={entry.id} className="flex items-center justify-between gap-2 py-2">
                       <div className="min-w-0">
-                        <p className="tabular font-semibold">{formatWon(entry.amount)}</p>
+                        <p className="tabular text-lg font-bold">{formatWon(entry.amount)}</p>
                         {entry.source === 'recurring' ? (
                           <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs">
                             <span className="badge bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toErrorMessage } from '../domain/errors';
 import { syncActiveMonth } from '../db/monthsRepo';
+import { useFontSize } from '../hooks/useFontSize';
 import { useTheme } from '../hooks/useTheme';
 import { AppContext, type AppContextValue } from './AppContext';
 
@@ -10,6 +11,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [activeMonth, setActiveMonthState] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const { preference, resolved, setPreference } = useTheme();
+  const { fontSize, setFontSize } = useFontSize();
 
   const bump = useCallback(() => {
     setRefreshToken((token) => token + 1);
@@ -71,6 +73,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       theme: preference,
       resolvedTheme: resolved,
       setTheme: setPreference,
+      fontSize,
+      setFontSize,
     }),
     [
       ready,
@@ -83,6 +87,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       preference,
       resolved,
       setPreference,
+      fontSize,
+      setFontSize,
     ],
   );
 

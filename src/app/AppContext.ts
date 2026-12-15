@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import type { FontSize } from '../hooks/useFontSize';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
@@ -14,6 +15,8 @@ export interface AppContextValue {
   theme: ThemePreference;
   resolvedTheme: ResolvedTheme;
   setTheme: (theme: ThemePreference) => void;
+  fontSize: FontSize;
+  setFontSize: (size: FontSize) => void;
 }
 
 export const AppContext = createContext<AppContextValue | null>(null);

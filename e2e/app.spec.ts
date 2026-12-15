@@ -1,4 +1,5 @@
 ﻿import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 
 /** 한국 시간(Asia/Seoul) 기준 월 라벨. 예: 2026년 12월 */
@@ -398,4 +399,159 @@ test('앱을 닫았다 다시 열어도 저장한 데이터가 유지된다', as
 
   await reopened.getByRole('link', { name: '재실행 카드 상세 보기' }).click();
   await expect(reopened.getByRole('region', { name: '사용 내역' })).toContainText('40,000원');
+});
+
+test('320px 화면에서 글자 크기가 앱 전체에 적용되고 다시 열어도 유지된다', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const card = '가나다라마바사아자차카타파하ABCDEFGHIJKLMNO';
+  await createCard(page, card, '999999999');
+  await page.getByRole('textbox', { name: '사용금액' }).fill('123456789');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('123,456,789원 추가 완료')).toBeVisible();
+  await page.goto('./#/settings');
+
+  const options = page.getByRole('radiogroup', { name: '글자 크기' });
+  const scale = page.locator('html');
+  const bodySize = async () => page.locator('body').evaluate((body) => parseFloat(getComputedStyle(body).fontSize));
+  await expect(options.getByRole('radio', { name: '크게 115%' })).toBeChecked();
+  expect(await bodySize()).toBeCloseTo(18.4);
+  const smallText = page.getByText('선택한 크기를 앱 전체에 적용하고 이 기기에 저장합니다.');
+  expect(await smallText.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(14);
+  expect(await page.getByRole('heading', { name: '월 관리' }).evaluate(
+    (element) => parseFloat(getComputedStyle(element).fontSize),
+  )).toBeGreaterThanOrEqual(16);
+  await options.getByText('기본', { exact: true }).click();
+  await expect(scale).toHaveAttribute('data-font-size', '100');
+  expect(await bodySize()).toBeCloseTo(16);
+  await options.getByText('매우 크게', { exact: true }).click();
+  await expect(scale).toHaveAttribute('data-font-size', '130');
+  expect(await bodySize()).toBeCloseTo(20.8);
+  await page.reload();
+  await expect(options.getByRole('radio', { name: '매우 크게 130%' })).toBeChecked();
+
+  const checkLayout = async () => {
+    const layout = await page.evaluate(() => ({
+      width: document.documentElement.scrollWidth,
+      undersized: Array.from(document.querySelectorAll('button, a[class*="btn-"], label:has(input[type="radio"])'))
+        .filter((element) => {
+          const { width, height } = element.getBoundingClientRect();
+          return width > 1 && height > 1 && (width < 44 || height < 44);
+        })
+        .map((element) => element.textContent?.trim() || element.getAttribute('aria-label')),
+    }));
+    expect(layout).toEqual({ width: 320, undersized: [] });
+  };
+  await checkLayout();
+
+  await page.goto('./');
+  const tile = page.getByRole('link', { name: `${card} 상세 보기` });
+  await expect(tile.getByRole('heading', { name: card })).toBeVisible();
+  await expect(tile).toContainText('876,543,210원');
+  await checkLayout();
+  await tile.click();
+  await expect(page.getByRole('heading', { level: 1, name: card })).toBeVisible();
+  expect(await page.getByRole('textbox', { name: '사용금액' }).evaluate(
+    (element) => parseFloat(getComputedStyle(element).fontSize),
+  )).toBeGreaterThanOrEqual(18);
+  await checkLayout();
+
+  await page.goto('./#/recurring');
+  await page.getByRole('button', { name: '항목 추가' }).click();
+  const dialog = page.getByRole('dialog', { name: '정기 결제 항목 추가' });
+  await dialog.getByLabel('결제 항목명').fill('가나다라마바사아자차카타파하01234567890123456789');
+  await dialog.getByLabel('예정 결제금액').fill('999999999');
+  await page.setViewportSize({ width: 320, height: 420 });
+  await checkLayout();
+  await dialog.getByRole('button', { name: '추가' }).click();
+  await expect(page.getByRole('region', { name: '정기 결제 요약' })).toContainText('999,999,999원');
+  await checkLayout();
+
+  await page.goto('./#/dinner-calculator');
+  await page.getByRole('textbox', { name: '1인당 저녁식대' }).fill('12000');
+  await page.getByRole('textbox', { name: '팀원' }).fill('14');
+  await expect(page.getByText('총 저녁 회식 금액: 168,000원')).toBeVisible();
+  await expect(scale).toHaveAttribute('data-font-size', '130');
+  await checkLayout();
+});
+
+test('서비스 워커가 새 버전으로 교체되어도 저장된 실적과 글자 크기가 보존된다', async ({ page, context, baseURL }) => {
+  if (!baseURL) throw new Error('Playwright의 미리보기 주소 설정이 필요합니다.');
+  let updated = false;
+  const server = createServer(async (request, response) => {
+    try {
+      const target = new URL(baseURL);
+      target.pathname = new URL(request.url ?? '/', target).pathname;
+      const asset = await fetch(target);
+      const headers = { 'Content-Type': asset.headers.get('content-type') ?? '', 'Cache-Control': 'no-store' };
+      if (updated && target.pathname.endsWith('/sw.js')) {
+        response.writeHead(asset.status, headers).end(`${await asset.text()}\n// 테스트용 새 버전`);
+      } else {
+        response.writeHead(asset.status, headers).end(Buffer.from(await asset.arrayBuffer()));
+      }
+    } catch {
+      response.writeHead(502).end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const release = new URL(baseURL);
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('테스트 서버 포트가 없습니다.');
+    release.port = String(address.port);
+    const session = await context.newCDPSession(page);
+    const versions = new Map<string, string>();
+    session.on('ServiceWorker.workerVersionUpdated', ({ versions: changes }) => {
+      for (const worker of changes) {
+        if (worker.scriptURL.startsWith(release.origin)) versions.set(worker.versionId, worker.status);
+      }
+    });
+    await session.send('ServiceWorker.enable');
+    await page.goto(new URL('#/cards/new', release).href);
+    await page.getByLabel('카드 이름').fill('업데이트 보존 카드');
+    await page.getByLabel('할인율 (%)').fill('10');
+    await page.getByLabel('월 목표 실적 (원)').fill('100000');
+    await page.getByRole('button', { name: '카드 추가' }).click();
+    await page.getByRole('textbox', { name: '사용금액' }).fill('40000');
+    await page.getByRole('button', { name: '사용금액 추가' }).click();
+    await expect(page.getByText('40,000원 추가 완료')).toBeVisible();
+    await page.goto(new URL('#/recurring', release).href);
+    await page.getByRole('button', { name: '항목 추가' }).click();
+    const addDialog = page.getByRole('dialog', { name: '정기 결제 항목 추가' });
+    await addDialog.getByLabel('결제 항목명').fill('업데이트 보존 항목');
+    await addDialog.getByLabel('예정 결제금액').fill('10000');
+    await addDialog.getByRole('button', { name: '추가' }).click();
+    await page.getByRole('button', { name: '업데이트 보존 항목 완료' }).click();
+    await page.getByRole('dialog', { name: '정기 결제 완료 처리' })
+      .getByRole('button', { name: '완료 처리' }).click();
+    await expect(page.getByRole('button', { name: '업데이트 보존 항목 완료 취소' })).toBeVisible();
+    await page.goto(new URL('#/dinner-calculator', release).href);
+    await page.getByRole('textbox', { name: '팀비' }).fill('23000');
+    await expect(page.getByText('입력값 자동 저장')).toBeVisible();
+    await page.goto(new URL('#/settings', release).href);
+    await page.getByRole('radiogroup', { name: '글자 크기' }).getByText('매우 크게', { exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-font-size', '130');
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    await expect.poll(() => [...versions.values()]).toContain('activated');
+    const initialVersions = new Set(versions.keys());
+
+    updated = true;
+    await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      await registration.update();
+    });
+    await expect.poll(() => [...versions].filter(([id]) => !initialVersions.has(id)).map(([, status]) => status))
+      .toContain('activated');
+    await page.goto(release.href);
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-font-size', '130');
+    await expect(page.getByRole('link', { name: '업데이트 보존 카드 상세 보기' })).toBeVisible();
+    await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('50,000원');
+    await page.getByRole('link', { name: '정기 결제 항목' }).click();
+    await expect(page.getByRole('button', { name: '업데이트 보존 항목 완료 취소' })).toBeVisible();
+    await page.goto(new URL('#/dinner-calculator', release).href);
+    await expect(page.getByRole('textbox', { name: '팀비' })).toHaveValue('23000');
+  } finally {
+    await page.close();
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });

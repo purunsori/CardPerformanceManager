@@ -38,6 +38,7 @@ import {
 import type { CardRecord, MonthRecord } from '../domain/types';
 import { CATEGORY_LABELS } from '../domain/types';
 import type { ThemePreference } from '../app/AppContext';
+import { FONT_SIZE_OPTIONS } from '../hooks/useFontSize';
 import { downloadTextFile } from '../lib/download';
 
 const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
@@ -61,7 +62,9 @@ function readFileText(file: File): Promise<string> {
 }
 
 export function SettingsScreen() {
-  const { ready, activeMonth, refreshToken, bump, switchActiveMonth, theme, setTheme } = useApp();
+  const {
+    ready, activeMonth, refreshToken, bump, switchActiveMonth, theme, setTheme, fontSize, setFontSize,
+  } = useApp();
 
   const [months, setMonths] = useState<MonthRecord[]>([]);
   const [cards, setCards] = useState<CardRecord[]>([]);
@@ -332,7 +335,7 @@ export function SettingsScreen() {
                   </div>
                   <Link
                     to={`/?month=${month.month}`}
-                    className="btn-secondary min-h-11 px-3 text-xs"
+                  className="btn-secondary shrink-0 px-3 text-xs"
                     aria-label={`${monthLabel(month.month)} 조회`}
                   >
                     조회
@@ -355,7 +358,7 @@ export function SettingsScreen() {
               {cards.map((card, index) => (
                 <li key={card.id} className="flex items-center justify-between gap-2 py-1.5">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{card.name}</p>
+                    <p className="text-sm font-semibold">{card.name}</p>
                     <p className="hint">
                       {CATEGORY_LABELS[card.category]} · {formatWon(card.target)}
                     </p>
@@ -425,6 +428,30 @@ export function SettingsScreen() {
             복원 시 파일의 버전, 필드, 참조, 중복, 금액을 검사합니다. 검사에 실패하면 기존 데이터는 그대로
             유지됩니다.
           </p>
+        </section>
+
+        <section aria-labelledby="font-size-heading" className="panel">
+          <h2 id="font-size-heading" className="text-sm font-bold">글자 크기</h2>
+          <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-labelledby="font-size-heading">
+            {FONT_SIZE_OPTIONS.map(({ value, label }) => (
+              <label
+                key={value}
+                className="flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-slate-300 px-1 py-2 text-center text-sm font-semibold has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 dark:border-slate-700 dark:has-[:checked]:bg-indigo-950/60"
+              >
+                <input
+                  type="radio"
+                  name="font-size"
+                  value={value}
+                  checked={fontSize === value}
+                  onChange={() => setFontSize(value)}
+                  className="h-4 w-4 accent-indigo-600"
+                />
+                <span>{label}</span>
+                <span className="hint">{value}%</span>
+              </label>
+            ))}
+          </div>
+          <p className="hint mt-2">선택한 크기를 앱 전체에 적용하고 이 기기에 저장합니다.</p>
         </section>
 
         <section aria-labelledby="theme-heading" className="panel">

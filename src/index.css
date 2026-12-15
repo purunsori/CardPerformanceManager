@@ -4,12 +4,22 @@
 
 @layer base {
   html {
+    --font-scale: 1.15;
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
   }
 
+  html[data-font-size='100'] {
+    --font-scale: 1;
+  }
+
+  html[data-font-size='130'] {
+    --font-scale: 1.3;
+  }
+
   body {
-    @apply bg-slate-100 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+    @apply bg-slate-100 text-base text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+    overflow-wrap: anywhere;
   }
 
   :focus-visible {
@@ -57,8 +67,22 @@
     @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50;
   }
 
+  :is(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger) {
+    min-width: 44px;
+    min-height: 44px;
+    text-align: center;
+  }
+
+  :is(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger) svg {
+    flex-shrink: 0;
+  }
+
   .field-input {
-    @apply min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100;
+    @apply min-h-11 min-w-0 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 outline-none placeholder:text-slate-400 focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100;
+  }
+
+  .field-input:where([inputmode='numeric']) {
+    @apply text-lg;
   }
 
   .badge {
@@ -85,5 +109,15 @@
 
   .tabular {
     font-variant-numeric: tabular-nums;
+  }
+
+  .metric-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 5em), 1fr));
+  }
+
+  .category-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5em), 1fr));
   }
 }

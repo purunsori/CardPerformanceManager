@@ -8,20 +8,20 @@ import { ProgressBar } from './ProgressBar';
 export function SummaryPanel({ totals }: { totals: Totals }) {
   return (
     <section aria-label="전체 실적 요약" className="panel">
-      <div className="grid grid-cols-3 gap-2 text-center">
+      <div className="metric-grid gap-2 text-center">
         <div>
           <p className="hint">전체 목표</p>
           <p className="tabular mt-1 text-base font-bold">{formatWon(totals.target)}</p>
         </div>
         <div>
           <p className="hint">사용 금액</p>
-          <p className="tabular mt-1 text-base font-bold text-indigo-600 dark:text-indigo-400">
+          <p className="tabular mt-1 text-lg font-bold text-indigo-600 dark:text-indigo-400">
             {formatWon(totals.used)}
           </p>
         </div>
         <div>
           <p className="hint">남은 잔액</p>
-          <p className="tabular mt-1 text-base font-bold text-emerald-600 dark:text-emerald-400">
+          <p className="tabular mt-1 text-lg font-bold text-emerald-600 dark:text-emerald-400">
             {formatWon(totals.balance)}
           </p>
         </div>
@@ -46,22 +46,22 @@ export function CategorySummary({ category, totals }: { category: Category; tota
       aria-label={`${CATEGORY_LABELS[category]} 분류 요약`}
       className={`panel p-3 ${theme.summary}`}
     >
-      <div className="flex items-center justify-between gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-1">
         <h3 className={`text-sm font-bold ${theme.label}`}>{CATEGORY_LABELS[category]}</h3>
         <span className={`badge ${theme.badge}`}>
           완료 {totals.completedCount}/{totals.cardCount}
         </span>
       </div>
-      <dl className="mt-2 grid grid-cols-3 gap-1 text-xs">
-        <div>
+      <dl className="mt-2 space-y-1 text-sm">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
           <dt className="hint">목표</dt>
           <dd className="tabular font-semibold">{formatWon(totals.target)}</dd>
         </div>
-        <div>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
           <dt className="hint">누적</dt>
           <dd className="tabular font-semibold">{formatWon(totals.used)}</dd>
         </div>
-        <div>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
           <dt className="hint">잔액</dt>
           <dd className="tabular font-semibold">{formatWon(totals.balance)}</dd>
         </div>

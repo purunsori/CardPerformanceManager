@@ -123,6 +123,8 @@ test('카드 분류 색과 완료 상태를 양쪽 테마에서 구분하고 텍
         expect(line).not.toBeNull();
         expect(line!.x).toBeGreaterThan(badge!.x + badge!.width);
         expect(line!.y + line!.height / 2).toBeCloseTo(badge!.y + badge!.height / 2, 0);
+        const metadataHeight = await details.evaluate((element) => element.parentElement!.getBoundingClientRect().height);
+        expect(metadataHeight).toBeLessThan(badge!.height + 4 + line!.height);
       }
       await expect(required.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.green);
       await expect(optional.getByRole('progressbar').locator('div')).toHaveCSS('background-color', palette.orangeAccent);

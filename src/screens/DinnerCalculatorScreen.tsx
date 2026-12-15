@@ -73,7 +73,7 @@ export function DinnerCalculatorScreen() {
       type="text"
       inputMode="numeric"
       autoComplete="off"
-      className="field-input w-[clamp(6rem,31vw,8.5rem)] shrink-0 px-1 text-right tabular"
+      className="field-input w-[clamp(6rem,33vw,8.5rem)] shrink-0 px-1 text-right tabular"
       value={String(value)}
       aria-invalid={invalidField === field}
       aria-describedby={invalidField === field ? 'dinner-input-error' : undefined}
@@ -126,7 +126,7 @@ export function DinnerCalculatorScreen() {
               </div>
               {DINNER_AMOUNTS.map(({ field, label }) => (
                 <div key={field} className="flex items-center gap-0.5">
-                  <label htmlFor={`dinner-${field}`} className="label w-[7.2em] shrink-0 whitespace-nowrap">{label}</label>
+                  <label htmlFor={`dinner-${field}`} className="label w-[6.9em] shrink-0 whitespace-nowrap">{label}</label>
                   {numberInput(field, settings[field])}
                   <span className="hint shrink-0">원</span>
                 </div>
@@ -139,8 +139,8 @@ export function DinnerCalculatorScreen() {
                 const count = settings[field];
                 return (
                   <div key={field} className="flex items-center gap-0.5">
-                    <label htmlFor={`dinner-${field}`} className="label w-[3.2em] shrink-0 whitespace-nowrap">{label}</label>
-                    <div className="flex items-center gap-1">
+                    <label htmlFor={`dinner-${field}`} className="label w-[2.9em] shrink-0 whitespace-nowrap">{label}</label>
+                    <div className="flex items-center gap-0.5">
                       <button
                         type="button"
                         className="btn-secondary min-h-11 min-w-11 shrink-0 px-2"

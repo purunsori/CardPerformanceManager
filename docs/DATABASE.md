@@ -1,0 +1,2 @@
+# 데이터
+cards: id,name,rate,target,category,sortOrder,archivedAt. months: YYYY-MM 고유 키. monthlyCards: 복합키 month/cardId, 해당 월 카드명/할인율/목표/분류 스냅샷. entries: id,month,cardId,amount,createdAt,updatedAt. 현재 월 카드 설정 변경은 해당 월 스냅샷 및 미래 기본값에 반영, 과거 월 보존. 삭제는 보관 처리, 현재 월 집계에서 제외할 때 확인 및 내역 보존. 새 월 생성은 멱등적이며 기존 월 기록 유지. 미래 월 수동 생성은 확인 후 가능, 자동 전환은 실제 한국 월 기준. 과거 월은 조회 전용. 복원은 버전/필드/참조/중복/금액 검증 후 단일 트랜잭션으로 교체, 실패 시 원본 보존. 백업은 사용자 다운로드로만 제공. 브라우저 저장소 삭제 시 유실 가능 안내.

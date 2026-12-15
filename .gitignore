@@ -134,3 +134,12 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# 테스트 산출물
+test-results/
+playwright-report/
+blob-report/
+
+# 실제 금융 데이터가 담긴 백업 파일은 저장소에 포함하지 않는다.
+card-performance-backup-*.json
+*.backup.json

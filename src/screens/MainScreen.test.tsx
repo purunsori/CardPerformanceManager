@@ -1,0 +1,109 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { addMonths, monthLabel, seoulMonthKey } from '../domain/month';
+import { resetAppDatabase, seedMonth } from '../test/fixtures';
+import { renderApp } from '../test/renderApp';
+
+const current = seoulMonthKey();
+const previous = addMonths(current, -1);
+
+beforeEach(async () => {
+  await resetAppDatabase();
+});
+
+describe('메인 화면', () => {
+  it('전체/분류별 집계와 카드 목록을 표시하고 사용금액 입력 요소가 없다', async () => {
+    await seedMonth({
+      month: current,
+      cards: [
+        { name: '신한 카드', target: 100_000 },
+        { name: '삼성 카드', target: 50_000, category: 'optional', rate: 5 },
+      ],
+      entries: [{ cardIndex: 0, amount: 120_000 }],
+    });
+
+    renderApp('/');
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: monthLabel(current) }),
+    ).toBeInTheDocument();
+
+    // 메인 화면에는 사용금액 입력 기능이 없어야 한다.
+    expect(document.querySelector('input, textarea, select')).toBeNull();
+    expect(screen.queryByText('사용금액 입력')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /사용금액/ })).not.toBeInTheDocument();
+
+    const overall = await screen.findByRole('region', { name: '전체 실적 요약' });
+    expect(within(overall).getByText('150,000원')).toBeInTheDocument();
+    expect(within(overall).getByText('120,000원')).toBeInTheDocument();
+    // 초과 카드(20,000원 초과)와 미달 카드(50,000원 잔액)를 상쇄하지 않는다.
+    expect(within(overall).getByText('50,000원')).toBeInTheDocument();
+    expect(overall).toHaveTextContent('완료 1/2장');
+
+    const required = screen.getByRole('region', { name: '필수 분류 요약' });
+    expect(required).toHaveTextContent('완료 1/1');
+    expect(within(required).getByText('100,000원')).toBeInTheDocument();
+    expect(within(required).getByText('120,000원')).toBeInTheDocument();
+    expect(within(required).getByText('0원')).toBeInTheDocument();
+
+    const optional = screen.getByRole('region', { name: '선택 분류 요약' });
+    expect(optional).toHaveTextContent('완료 0/1');
+    // 목표 50,000원, 잔액 50,000원
+    expect(within(optional).getAllByText('50,000원')).toHaveLength(2);
+    expect(within(optional).getByText('0원')).toBeInTheDocument();
+
+    const cardLink = screen.getByRole('link', { name: '신한 카드 상세 보기' });
+    expect(cardLink).toBeInTheDocument();
+    expect(within(cardLink).getByText('완료')).toBeInTheDocument();
+    expect(screen.getByText(/할인율 5%/)).toBeInTheDocument();
+    expect(screen.queryByText('지난 달 기록은 조회만 가능합니다.')).not.toBeInTheDocument();
+  });
+
+  it('카드 타일 전체를 누르면 상세 화면으로 이동한다', async () => {
+    await seedMonth({
+      month: current,
+      cards: [{ name: '신한 카드', target: 100_000 }],
+    });
+    const user = userEvent.setup();
+    renderApp('/');
+
+    await user.click(await screen.findByRole('link', { name: '신한 카드 상세 보기' }));
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: '신한 카드' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('사용금액 입력')).toBeInTheDocument();
+
+    // 뒤로 가기로 메인 화면에 돌아온다.
+    await user.click(screen.getByRole('button', { name: '뒤로 가기' }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: monthLabel(current) }),
+    ).toBeInTheDocument();
+  });
+
+  it('지난 달을 조회하면 읽기 전용 안내와 보존된 기록을 보여준다', async () => {
+    await seedMonth({
+      month: previous,
+      cards: [{ name: '과거 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 40_000 }],
+    });
+
+    renderApp(`/?month=${previous}`);
+
+    expect(await screen.findByText('지난 달 기록은 조회만 가능합니다.')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: '과거 카드 상세 보기' })).toBeInTheDocument();
+
+    const overall = await screen.findByRole('region', { name: '전체 실적 요약' });
+    expect(within(overall).getByText('40,000원')).toBeInTheDocument();
+    expect(within(overall).getByText('60,000원')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '현재 월로 돌아가기' })).toBeInTheDocument();
+  });
+
+  it('카드가 없으면 빈 상태 안내와 카드 추가 버튼을 보여준다', async () => {
+    renderApp('/');
+
+    expect(await screen.findByText('이 달에 표시할 카드가 없습니다')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /카드 추가/ }).length).toBeGreaterThan(0);
+  });
+});

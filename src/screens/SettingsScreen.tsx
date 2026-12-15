@@ -1,0 +1,423 @@
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { useApp } from '../app/AppContext';
+import { ErrorBanner, InfoBanner } from '../components/Banners';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  DownloadIcon,
+  UploadIcon,
+} from '../components/Icons';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { SkipLink } from '../components/SkipLink';
+import { listActiveCards, moveCard } from '../db/cardsRepo';
+import {
+  backupFileName,
+  createBackup,
+  restoreBackup,
+  serializeBackup,
+  validateBackup,
+} from '../db/backup';
+import { listMonths, startNextMonth, syncActiveMonth } from '../db/monthsRepo';
+import { toErrorMessage } from '../domain/errors';
+import { formatWon } from '../domain/money';
+import {
+  addMonths,
+  compareMonths,
+  isPastMonth,
+  monthLabel,
+  seoulMonthKey,
+} from '../domain/month';
+import type { CardRecord, MonthRecord } from '../domain/types';
+import { CATEGORY_LABELS } from '../domain/types';
+import type { ThemePreference } from '../app/AppContext';
+import { downloadTextFile } from '../lib/download';
+
+const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
+  { value: 'system', label: '시스템' },
+  { value: 'light', label: '라이트' },
+  { value: 'dark', label: '다크' },
+];
+
+/** FileReader 기반 텍스트 읽기(구형/테스트 환경의 Blob.text 미지원 대비). */
+function readFileText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      resolve(typeof reader.result === 'string' ? reader.result : '');
+    };
+    reader.onerror = () => {
+      reject(reader.error ?? new Error('파일을 읽을 수 없습니다.'));
+    };
+    reader.readAsText(file);
+  });
+}
+
+export function SettingsScreen() {
+  const { ready, activeMonth, refreshToken, bump, switchActiveMonth, theme, setTheme } = useApp();
+
+  const [months, setMonths] = useState<MonthRecord[]>([]);
+  const [cards, setCards] = useState<CardRecord[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ tone: 'success' | 'error' | 'warning'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmNextMonth, setConfirmNextMonth] = useState<string | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<{ raw: unknown; summary: string } | null>(null);
+  const [restoreErrors, setRestoreErrors] = useState<string[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [monthList, cardList] = await Promise.all([listMonths(), listActiveCards()]);
+        if (cancelled) return;
+        setMonths(monthList);
+        setCards(cardList);
+        setLoadError(null);
+      } catch (error) {
+        if (!cancelled) setLoadError(toErrorMessage(error));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, refreshToken]);
+
+  const nextMonth = activeMonth ? addMonths(activeMonth, 1) : seoulMonthKey();
+  const nextIsFuture = compareMonths(nextMonth, seoulMonthKey()) > 0;
+
+  const handleStartNextMonth = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const created = await startNextMonth();
+      switchActiveMonth(created);
+      setConfirmNextMonth(null);
+      setStatus({ tone: 'success', text: `${monthLabel(created)}을 시작했습니다.` });
+    } catch (error) {
+      setConfirmNextMonth(null);
+      setStatus({ tone: 'error', text: toErrorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMove = async (cardId: string, direction: 'up' | 'down') => {
+    setStatus(null);
+    try {
+      await moveCard(cardId, direction);
+      setCards(await listActiveCards());
+      bump();
+    } catch (error) {
+      setStatus({ tone: 'error', text: toErrorMessage(error) });
+    }
+  };
+
+  const handleBackup = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const backup = await createBackup();
+      downloadTextFile(backupFileName(), serializeBackup(backup));
+      setStatus({ tone: 'success', text: '백업 파일을 내려받았습니다. 안전한 곳에 보관해 주세요.' });
+    } catch (error) {
+      setStatus({ tone: 'error', text: toErrorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setRestoreErrors([]);
+    setStatus(null);
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await readFileText(file));
+    } catch {
+      setRestoreErrors(['JSON 파일을 읽을 수 없습니다. 파일이 손상되지 않았는지 확인해 주세요.']);
+      return;
+    }
+
+    const result = validateBackup(parsed);
+    if (!result.ok) {
+      setRestoreErrors(result.errors);
+      return;
+    }
+    if (result.warnings.length > 0) {
+      setStatus({ tone: 'warning', text: result.warnings.join(' ') });
+    }
+
+    const { cards: backupCards, months: backupMonths, entries: backupEntries } = result.value.data;
+    setPendingRestore({
+      raw: parsed,
+      summary: `카드 ${backupCards.length}개, 월 ${backupMonths.length}개, 사용 내역 ${backupEntries.length}건`,
+    });
+  };
+
+  const handleRestore = async () => {
+    if (!pendingRestore) return;
+    setBusy(true);
+    try {
+      const summary = await restoreBackup(pendingRestore.raw);
+      const month = await syncActiveMonth();
+      switchActiveMonth(month);
+      bump();
+      setPendingRestore(null);
+      setRestoreErrors([]);
+      setStatus({
+        tone: 'success',
+        text: `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건`,
+      });
+    } catch (error) {
+      setPendingRestore(null);
+      setRestoreErrors(toErrorMessage(error).split('\n'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="app-shell pb-10">
+      <SkipLink />
+      <ScreenHeader title="설정" fallbackTo="/" />
+
+      <main id="main" tabIndex={-1} className="flex-1 space-y-4 px-4 pt-4">
+        {loadError ? <ErrorBanner message={loadError} onRetry={bump} /> : null}
+
+        {status ? <InfoBanner tone={status.tone}>{status.text}</InfoBanner> : null}
+
+        {restoreErrors.length > 0 ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
+          >
+            <p className="font-semibold">백업 파일을 복원할 수 없습니다.</p>
+            <ul className="mt-1 list-inside list-disc space-y-0.5">
+              {restoreErrors.slice(0, 8).map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+            {restoreErrors.length > 8 ? <p className="mt-1">외 {restoreErrors.length - 8}건</p> : null}
+          </div>
+        ) : null}
+
+        <section aria-labelledby="month-heading" className="panel">
+          <h2 id="month-heading" className="text-sm font-bold">
+            월 관리
+          </h2>
+          <p className="mt-2 text-sm">
+            현재 작업 월:{' '}
+            <strong className="text-indigo-600 dark:text-indigo-400">
+              {activeMonth ? monthLabel(activeMonth) : '-'}
+            </strong>
+          </p>
+          <p className="hint mt-1">
+            한국 시간 기준으로 매월 1일에 자동으로 새 달이 시작됩니다. 이전 달 기록은 그대로 보존됩니다.
+          </p>
+          <button
+            type="button"
+            className="btn-secondary mt-3 w-full"
+            onClick={() => setConfirmNextMonth(nextMonth)}
+            disabled={busy}
+          >
+            새 달 시작 ({monthLabel(nextMonth)})
+          </button>
+
+          <h3 className="mt-4 text-xs font-bold text-slate-500 dark:text-slate-400">월 조회</h3>
+          {months.length === 0 ? (
+            <p className="hint mt-1">아직 생성된 월이 없습니다.</p>
+          ) : (
+            <ul className="mt-1 divide-y divide-slate-200 dark:divide-slate-800">
+              {months.map((month) => (
+                <li key={month.month} className="flex items-center justify-between gap-2 py-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold">{monthLabel(month.month)}</p>
+                    <p className="hint">
+                      {month.month === activeMonth
+                        ? '현재 작업 월'
+                        : isPastMonth(month.month)
+                          ? '지난 달 · 읽기 전용'
+                          : '조회 가능'}
+                    </p>
+                  </div>
+                  <Link
+                    to={`/?month=${month.month}`}
+                    className="btn-secondary min-h-11 px-3 text-xs"
+                    aria-label={`${monthLabel(month.month)} 조회`}
+                  >
+                    조회
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section aria-labelledby="order-heading" className="panel">
+          <h2 id="order-heading" className="text-sm font-bold">
+            카드 표시 순서
+          </h2>
+          <p className="hint mt-1">위/아래 버튼으로 메인 화면의 카드 순서를 바꿉니다.</p>
+          {cards.length === 0 ? (
+            <p className="hint mt-3">등록된 카드가 없습니다.</p>
+          ) : (
+            <ul className="mt-2 divide-y divide-slate-200 dark:divide-slate-800">
+              {cards.map((card, index) => (
+                <li key={card.id} className="flex items-center justify-between gap-2 py-1.5">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold">{card.name}</p>
+                    <p className="hint">
+                      {CATEGORY_LABELS[card.category]} · {formatWon(card.target)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      className="btn-ghost min-h-11 min-w-11"
+                      aria-label={`${card.name} 위로 이동`}
+                      disabled={index === 0}
+                      onClick={() => void handleMove(card.id, 'up')}
+                    >
+                      <ChevronUpIcon />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost min-h-11 min-w-11"
+                      aria-label={`${card.name} 아래로 이동`}
+                      disabled={index === cards.length - 1}
+                      onClick={() => void handleMove(card.id, 'down')}
+                    >
+                      <ChevronDownIcon />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section aria-labelledby="backup-heading" className="panel">
+          <h2 id="backup-heading" className="text-sm font-bold">
+            백업 / 복원
+          </h2>
+          <p className="hint mt-1">
+            모든 기록은 이 브라우저에만 저장됩니다. 브라우저 데이터를 삭제하면 복구할 수 없으므로 정기적으로
+            백업해 주세요.
+          </p>
+          <button
+            type="button"
+            className="btn-primary mt-3 w-full"
+            onClick={() => void handleBackup()}
+            disabled={busy}
+          >
+            <DownloadIcon />
+            백업 내려받기
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(event) => void handleFileChange(event)}
+            aria-label="복원할 백업 파일 선택"
+          />
+          <button
+            type="button"
+            className="btn-secondary mt-2 w-full"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={busy}
+          >
+            <UploadIcon />
+            백업 파일 선택
+          </button>
+          <p className="hint mt-2">
+            복원 시 파일의 버전, 필드, 참조, 중복, 금액을 검사합니다. 검사에 실패하면 기존 데이터는 그대로
+            유지됩니다.
+          </p>
+        </section>
+
+        <section aria-labelledby="theme-heading" className="panel">
+          <h2 id="theme-heading" className="text-sm font-bold">
+            화면 테마
+          </h2>
+          <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label="화면 테마">
+            {THEME_OPTIONS.map((option) => (
+              <label
+                key={option.value}
+                className={`flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border px-2 py-2 text-sm font-semibold ${
+                  theme === option.value
+                    ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-500 dark:bg-indigo-950/60 dark:text-indigo-300'
+                    : 'border-slate-300 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="theme"
+                  value={option.value}
+                  checked={theme === option.value}
+                  onChange={() => setTheme(option.value)}
+                  className="h-4 w-4 accent-indigo-600"
+                />
+                {option.label}
+              </label>
+            ))}
+          </div>
+        </section>
+
+        <section aria-labelledby="info-heading" className="panel">
+          <h2 id="info-heading" className="text-sm font-bold">
+            안내
+          </h2>
+          <ul className="hint mt-2 list-inside list-disc space-y-1">
+            <li>할인율은 표시용이며 실제 할인 금액은 계산하지 않습니다.</li>
+            <li>사용금액은 카드사 실적 인정금액 기준으로 입력해 주세요.</li>
+            <li>실적에서 제외되는 결제는 입력하지 않습니다.</li>
+            <li>결제 취소는 해당 내역을 수정하거나 삭제해 반영합니다.</li>
+            <li>지난 달 기록은 조회 전용이며 수정할 수 없습니다.</li>
+          </ul>
+          <p className="hint mt-3">카드 실적 관리 · 버전 1.0.0</p>
+        </section>
+      </main>
+
+      <ConfirmDialog
+        open={confirmNextMonth !== null}
+        title="새 달을 시작할까요?"
+        description={
+          confirmNextMonth
+            ? `${monthLabel(confirmNextMonth)}을 새로 시작합니다.\n현재 카드 설정이 복사되고, 기존 월 기록과 사용 내역은 그대로 보존됩니다.${
+                nextIsFuture ? '\n아직 도래하지 않은 미래 월입니다.' : ''
+              }`
+            : ''
+        }
+        confirmLabel="시작"
+        busy={busy}
+        onConfirm={() => void handleStartNextMonth()}
+        onCancel={() => setConfirmNextMonth(null)}
+      />
+
+      <ConfirmDialog
+        open={pendingRestore !== null}
+        title="백업으로 복원할까요?"
+        description={
+          pendingRestore
+            ? `현재 저장된 모든 데이터를 백업 내용으로 교체합니다.\n${pendingRestore.summary}\n복원 전 데이터는 자동으로 보관되지 않으므로 필요한 경우 먼저 백업해 주세요.`
+            : ''
+        }
+        confirmLabel="복원"
+        tone="danger"
+        busy={busy}
+        onConfirm={() => void handleRestore()}
+        onCancel={() => setPendingRestore(null)}
+      />
+    </div>
+  );
+}

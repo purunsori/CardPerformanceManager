@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="카드 실적 관리">
+  <rect width="64" height="64" rx="14" fill="#1e293b" />
+  <rect x="12" y="20" width="40" height="26" rx="5" fill="#f8fafc" />
+  <path d="M12 25a5 5 0 0 1 5-5h30a5 5 0 0 1 5 5v3H12z" fill="#6366f1" />
+  <rect x="17" y="33" width="30" height="3.5" rx="1.75" fill="#cbd5e1" />
+  <rect x="17" y="33" width="21" height="3.5" rx="1.75" fill="#10b981" />
+  <rect x="17" y="40" width="13" height="2.6" rx="1.3" fill="#94a3b8" />
+</svg>

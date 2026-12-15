@@ -1,0 +1,212 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { db } from '../db/db';
+import { addEntry } from '../db/entriesRepo';
+import { addMonths, seoulMonthKey } from '../domain/month';
+import { resetAppDatabase, seedMonth } from '../test/fixtures';
+import { renderApp } from '../test/renderApp';
+
+// 실제 구현은 그대로 두고, 실패 경로 테스트에서만 개별 호출을 대체한다.
+vi.mock('../db/entriesRepo', { spy: true });
+
+const current = seoulMonthKey();
+const previous = addMonths(current, -1);
+
+async function setupCard(amounts: number[] = [], month = current) {
+  const seeded = await seedMonth({
+    month,
+    cards: [{ name: '테스트 카드', target: 100_000, rate: 5 }],
+    entries: amounts.map((amount) => ({ cardIndex: 0, amount })),
+  });
+  const card = seeded.cards[0];
+  if (!card) throw new Error('카드 시드 실패');
+  renderApp(`/cards/${card.id}?month=${month}`);
+  expect(await screen.findByRole('heading', { level: 1, name: '테스트 카드' })).toBeInTheDocument();
+  return card;
+}
+
+beforeEach(async () => {
+  await resetAppDatabase();
+});
+
+describe('카드 상세 화면', () => {
+  it('숫자 키패드로 금액을 입력해 등록하고 같은 화면에서 결과를 갱신한다', async () => {
+    await setupCard();
+    const user = userEvent.setup();
+
+    for (const digit of ['1', '0', '0', '0', '0']) {
+      await user.click(screen.getByRole('button', { name: digit }));
+    }
+    expect(screen.getByLabelText('사용금액')).toHaveValue('10000');
+
+    await user.click(screen.getByRole('button', { name: '사용금액 추가' }));
+
+    expect(await screen.findByText('10,000원 추가 완료')).toBeInTheDocument();
+    // 등록 후 같은 화면 유지 + 입력 초기화
+    expect(screen.getByRole('heading', { level: 1, name: '테스트 카드' })).toBeInTheDocument();
+    expect(screen.getByLabelText('사용금액')).toHaveValue('');
+
+    const summary = screen.getByRole('region', { name: '카드 실적 요약' });
+    expect(await within(summary).findByText('10,000원')).toBeInTheDocument();
+    expect(within(summary).getByText('90,000원')).toBeInTheDocument();
+
+    const entries = screen.getByRole('region', { name: '사용 내역' });
+    expect(await within(entries).findByText('10,000원')).toBeInTheDocument();
+    expect(within(entries).getByText('1건')).toBeInTheDocument();
+
+    expect(await db.entries.count()).toBe(1);
+    const stored = await db.entries.toArray();
+    expect(stored[0]).toMatchObject({ cardId: (await db.cards.toArray())[0]?.id, amount: 10_000 });
+    expect(stored[0]?.createdAt).toBeTruthy();
+    expect(stored[0]?.updatedAt).toBe(stored[0]?.createdAt);
+  });
+
+  it('빠른 금액 버튼(+1/3/5/10만원)으로 금액을 더한다', async () => {
+    await setupCard();
+    const user = userEvent.setup();
+    const input = screen.getByLabelText('사용금액');
+
+    await user.click(screen.getByRole('button', { name: '+1만원 더하기' }));
+    expect(input).toHaveValue('10000');
+    await user.click(screen.getByRole('button', { name: '+3만원 더하기' }));
+    expect(input).toHaveValue('40000');
+    await user.click(screen.getByRole('button', { name: '+5만원 더하기' }));
+    expect(input).toHaveValue('90000');
+    await user.click(screen.getByRole('button', { name: '+10만원 더하기' }));
+    expect(input).toHaveValue('190000');
+
+    // 한 글자 지우기
+    await user.click(screen.getByRole('button', { name: '한 글자 지우기' }));
+    expect(input).toHaveValue('19000');
+
+    await user.click(screen.getByRole('button', { name: '사용금액 추가' }));
+    expect(await screen.findByText('19,000원 추가 완료')).toBeInTheDocument();
+  });
+
+  it('금액이 비어 있으면 추가 버튼이 비활성화된다', async () => {
+    await setupCard();
+    expect(screen.getByRole('button', { name: '사용금액 추가' })).toBeDisabled();
+  });
+
+  it('연속 클릭해도 한 번만 저장된다(중복 제출 방지)', async () => {
+    await setupCard();
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: '5' }));
+    const addButton = screen.getByRole('button', { name: '사용금액 추가' });
+    fireEvent.click(addButton);
+    fireEvent.click(addButton);
+
+    await waitFor(async () => {
+      expect(await db.entries.count()).toBe(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '사용금액 추가' })).toBeDisabled();
+    });
+    expect(await db.entries.count()).toBe(1);
+  });
+
+  it('내역을 수정하면 금액과 누적이 갱신되고 수정 시각이 저장된다', async () => {
+    await setupCard([10_000]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: '10,000원 내역 수정' }));
+    const dialog = await screen.findByRole('dialog', { name: '사용금액 수정' });
+    const input = within(dialog).getByLabelText('사용금액');
+    await user.clear(input);
+    await user.type(input, '25000');
+    await user.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    expect(await screen.findByText('사용금액을 25,000원으로 수정했습니다.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    const entries = await db.entries.toArray();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.amount).toBe(25_000);
+    expect(entries[0]?.updatedAt).not.toBe(entries[0]?.createdAt);
+
+    const summary = screen.getByRole('region', { name: '카드 실적 요약' });
+    expect(within(summary).getByText('25,000원')).toBeInTheDocument();
+    expect(within(summary).getByText('75,000원')).toBeInTheDocument();
+  });
+
+  it('삭제는 확인 후 처리하고 취소하면 유지된다', async () => {
+    await setupCard([10_000]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: '10,000원 내역 삭제' }));
+    let dialog = await screen.findByRole('dialog', { name: '사용 내역 삭제' });
+    await user.click(within(dialog).getByRole('button', { name: '취소' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await db.entries.count()).toBe(1);
+
+    await user.click(screen.getByRole('button', { name: '10,000원 내역 삭제' }));
+    dialog = await screen.findByRole('dialog', { name: '사용 내역 삭제' });
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }));
+
+    expect(await screen.findByText('사용 내역을 삭제했습니다.')).toBeInTheDocument();
+    expect(await screen.findByText('아직 입력된 사용금액이 없습니다.')).toBeInTheDocument();
+    expect(await db.entries.count()).toBe(0);
+    const summary = screen.getByRole('region', { name: '카드 실적 요약' });
+    // 목표 100,000원이 다시 누적으로 표시되고 잔액도 100,000원이다.
+    await waitFor(() => {
+      expect(within(summary).getAllByText('100,000원')).toHaveLength(2);
+    });
+  });
+
+  it('지난 달 상세는 조회 전용이라 입력과 수정/삭제가 불가능하다', async () => {
+    await setupCard([40_000], previous);
+
+    expect(await screen.findByText('지난 달 기록은 조회만 가능합니다.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '사용금액 추가' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('사용금액')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '40,000원 내역 수정' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '40,000원 내역 삭제' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '카드 설정 수정' })).not.toBeInTheDocument();
+
+    const entries = screen.getByRole('region', { name: '사용 내역' });
+    expect(within(entries).getByText('40,000원')).toBeInTheDocument();
+    const summary = screen.getByRole('region', { name: '카드 실적 요약' });
+    expect(within(summary).getByText('40,000원')).toBeInTheDocument();
+    expect(within(summary).getByText('60,000원')).toBeInTheDocument();
+  });
+
+  it('목표 달성 후 모든 내역을 삭제하면 완료가 해제된다', async () => {
+    await setupCard([100_000]);
+    const user = userEvent.setup();
+
+    const summary = screen.getByRole('region', { name: '카드 실적 요약' });
+    expect(await within(summary).findByText('목표 달성')).toBeInTheDocument();
+    expect(within(summary).getByText('100%')).toBeInTheDocument();
+
+    await user.click(await screen.findByRole('button', { name: '100,000원 내역 삭제' }));
+    const dialog = await screen.findByRole('dialog', { name: '사용 내역 삭제' });
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }));
+
+    await waitFor(() => {
+      expect(within(summary).queryByText('목표 달성')).not.toBeInTheDocument();
+    });
+    expect(within(summary).getAllByText('100,000원')).toHaveLength(2);
+  });
+
+  it('저장 실패 시 오류를 표시하고 입력을 유지하며 재시도할 수 있다', async () => {
+    await setupCard();
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: '5' }));
+    vi.mocked(addEntry).mockRejectedValueOnce(new Error('저장소에 기록하지 못했습니다.'));
+
+    await user.click(screen.getByRole('button', { name: '사용금액 추가' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('저장소에 기록하지 못했습니다.');
+    expect(screen.getByLabelText('사용금액')).toHaveValue('5');
+    expect(await db.entries.count()).toBe(0);
+
+    // 실패 후에도 다시 저장할 수 있다.
+    await user.click(screen.getByRole('button', { name: '사용금액 추가' }));
+    expect(await screen.findByText('5원 추가 완료')).toBeInTheDocument();
+    expect(await db.entries.count()).toBe(1);
+  });
+});

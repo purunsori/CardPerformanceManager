@@ -1,0 +1,190 @@
+﻿import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+
+/** 한국 시간(Asia/Seoul) 기준 월 라벨. 예: 2026년 12월 */
+function seoulMonthLabel(offset = 0): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+  }).format(new Date());
+  const [year, month] = parts.split('-').map(Number);
+  const base = new Date(Date.UTC(year ?? 2026, (month ?? 1) - 1 + offset, 15));
+  return new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: 'long',
+  }).format(base);
+}
+
+async function createCard(page: Page, name: string, target: string): Promise<void> {
+  await page.goto('./#/cards/new');
+  await expect(page.getByRole('heading', { level: 1, name: '카드 추가' })).toBeVisible();
+  await page.getByLabel('카드 이름').fill(name);
+  await page.getByLabel('할인율 (%)').fill('10');
+  await page.getByLabel('월 목표 실적 (원)').fill(target);
+  await page.getByRole('button', { name: '카드 추가' }).click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+}
+
+test('모바일 메인 화면은 배포 하위 경로에서 열리고 사용금액 입력 요소가 없다', async ({
+  page,
+}) => {
+  await page.goto('./');
+
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
+  await expect(page.getByText('이 달에 표시할 카드가 없습니다')).toBeVisible();
+
+  // 메인 화면에는 사용금액 입력 요소가 없어야 한다.
+  await expect(page.locator('main input, main textarea, main select')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText('사용금액 입력');
+
+  // 하위 경로의 매니페스트와 서비스 워커 파일이 제공된다.
+  const manifest = await page.request.get('./manifest.webmanifest');
+  expect(manifest.ok()).toBe(true);
+  expect((await manifest.json()).name).toBe('카드 실적 관리');
+
+  const viewportOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(viewportOverflow).toBeLessThanOrEqual(1);
+});
+
+test('카드를 등록하고 상세에서 금액을 입력하면 새로고침 후에도 유지된다', async ({ page }) => {
+  await createCard(page, 'E2E 카드', '100000');
+
+  // 실제 숫자 입력
+  await page.getByRole('textbox', { name: '사용금액' }).fill('30000');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('30,000원 추가 완료')).toBeVisible();
+
+  // 숫자 키패드 입력
+  for (const digit of ['5', '0', '0', '0', '0']) {
+    await page.getByRole('button', { name: digit, exact: true }).click();
+  }
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('50,000원 추가 완료')).toBeVisible();
+
+  const summary = page.getByRole('region', { name: '카드 실적 요약' });
+  await expect(summary).toContainText('80,000원');
+  await expect(summary).toContainText('20,000원');
+
+  await page.reload();
+
+  await expect(page.getByRole('heading', { level: 1, name: 'E2E 카드' })).toBeVisible();
+  const entries = page.getByRole('region', { name: '사용 내역' });
+  await expect(entries).toContainText('30,000원');
+  await expect(entries).toContainText('50,000원');
+
+  await page.goto('./');
+  await expect(page.getByRole('link', { name: 'E2E 카드 상세 보기' })).toBeVisible();
+  const overall = page.getByRole('region', { name: '전체 실적 요약' });
+  await expect(overall).toContainText('80,000원');
+  await expect(page.locator('main input, main textarea, main select')).toHaveCount(0);
+});
+
+test('새 달 시작 후 이전 달은 조회 전용으로 남고 기록은 보존된다', async ({ page }) => {
+  await createCard(page, '월 전환 카드', '100000');
+  await page.getByRole('textbox', { name: '사용금액' }).fill('120000');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('120,000원 추가 완료')).toBeVisible();
+
+  await page.goto('./#/settings');
+  await expect(page.getByRole('heading', { level: 1, name: '설정' })).toBeVisible();
+  await page.getByRole('button', { name: `새 달 시작 (${seoulMonthLabel(1)})` }).click();
+  const dialog = page.getByRole('dialog', { name: '새 달을 시작할까요?' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '시작' }).click();
+  await expect(page.getByText(`${seoulMonthLabel(1)}을 시작했습니다.`)).toBeVisible();
+
+  await page.goto('./');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel(1));
+  const overall = page.getByRole('region', { name: '전체 실적 요약' });
+  await expect(overall).toContainText('0원');
+
+  await page.goto('./#/settings');
+  await page.getByRole('link', { name: `${seoulMonthLabel()} 조회` }).click();
+  await expect(page.getByText(/조회만 가능합니다/)).toBeVisible();
+  const pastOverall = page.getByRole('region', { name: '전체 실적 요약' });
+  await expect(pastOverall).toContainText('120,000원');
+
+  await page.getByRole('link', { name: '월 전환 카드 상세 보기' }).click();
+  await expect(page.getByText('금액 입력과 내역 수정/삭제가 비활성화됩니다.')).toBeVisible();
+  await expect(page.getByRole('button', { name: '사용금액 추가' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '사용 내역' })).toContainText('120,000원');
+});
+
+test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async ({ page }) => {
+  await createCard(page, '백업 카드', '50000');
+
+  await page.goto('./#/settings');
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: '백업 내려받기' }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(
+    /^card-performance-backup-\d{4}-\d{2}-\d{2}-\d{4}\.json$/,
+  );
+
+  const path = await download.path();
+  expect(path).toBeTruthy();
+  const backup = JSON.parse(await readFile(path as string, 'utf8')) as {
+    app: string;
+    version: number;
+    data: { cards: { name: string }[] };
+  };
+  expect(backup.app).toBe('CardPerformanceManager');
+  expect(backup.version).toBe(1);
+  expect(backup.data.cards.map((card) => card.name)).toEqual(['백업 카드']);
+
+  // 카드를 하나 더 만든 뒤 백업으로 되돌린다.
+  await page.goto('./#/cards/new');
+  await page.getByLabel('카드 이름').fill('복원 후 사라질 카드');
+  await page.getByLabel('할인율 (%)').fill('5');
+  await page.getByLabel('월 목표 실적 (원)').fill('20000');
+  await page.getByRole('button', { name: '카드 추가' }).click();
+  await expect(
+    page.getByRole('heading', { level: 1, name: '복원 후 사라질 카드' }),
+  ).toBeVisible();
+
+  await page.goto('./#/settings');
+  await page.getByLabel('복원할 백업 파일 선택').setInputFiles({
+    name: 'backup.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(backup)),
+  });
+  const dialog = page.getByRole('dialog', { name: '백업으로 복원할까요?' });
+  await expect(dialog).toContainText('카드 1개, 월 1개, 사용 내역 0건');
+  await dialog.getByRole('button', { name: '복원' }).click();
+  await expect(page.getByText(/복원 완료/)).toBeVisible();
+
+  await page.goto('./');
+  await expect(page.getByRole('link', { name: '백업 카드 상세 보기' })).toBeVisible();
+  await expect(page.getByText('복원 후 사라질 카드')).toHaveCount(0);
+});
+
+test('서비스 워커 등록 후 오프라인에서도 앱이 열린다', async ({ page, context }) => {
+  await page.goto('./');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
+
+  await page.waitForFunction(
+    async () => {
+      const registration = await navigator.serviceWorker.ready;
+      return registration.active !== null;
+    },
+    undefined,
+    { timeout: 60_000 },
+  );
+
+  // 컨트롤러가 생기도록 한 번 새로고침한 뒤 오프라인으로 전환한다.
+  await page.reload();
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, {
+    timeout: 60_000,
+  });
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
+  await page.getByRole('link', { name: '설정' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '설정' })).toBeVisible();
+  await context.setOffline(false);
+});

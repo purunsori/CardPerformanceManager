@@ -1,0 +1,439 @@
+import { AppError } from '../domain/errors';
+import { isValidAmount } from '../domain/money';
+import {
+  isValidMonthKey,
+  maxMonth,
+  seoulMonthKey,
+} from '../domain/month';
+import type {
+  BackupFile,
+  CardRecord,
+  Category,
+  EntryRecord,
+  MetaRecord,
+  MonthRecord,
+  MonthlyCardRecord,
+} from '../domain/types';
+import { db, type AppDatabase } from './db';
+import { ACTIVE_MONTH_KEY } from './metaRepo';
+
+export const BACKUP_APP = 'CardPerformanceManager' as const;
+export const BACKUP_VERSION = 1;
+
+export interface RestoreSummary {
+  cards: number;
+  months: number;
+  monthlyCards: number;
+  entries: number;
+  activeMonth: string;
+}
+
+export type BackupValidationResult =
+  | { ok: true; value: BackupFile; warnings: string[] }
+  | { ok: false; errors: string[] };
+
+const MAX_ERRORS = 20;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isIsoDateString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && !Number.isNaN(Date.parse(value));
+}
+
+function isCategory(value: unknown): value is Category {
+  return value === 'required' || value === 'optional';
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isSortOrder(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+interface ValidationContext {
+  errors: string[];
+  warnings: string[];
+}
+
+function pushError(context: ValidationContext, message: string): void {
+  if (context.errors.length < MAX_ERRORS) context.errors.push(message);
+}
+
+function validateCard(raw: unknown, index: number, context: ValidationContext): raw is CardRecord {
+  if (!isRecord(raw)) {
+    pushError(context, `카드 ${index + 1}번 항목이 올바르지 않습니다.`);
+    return false;
+  }
+  const label = `카드 ${index + 1}번`;
+  let valid = true;
+  if (!isNonEmptyString(raw.id)) {
+    pushError(context, `${label}: id가 없습니다.`);
+    valid = false;
+  }
+  if (typeof raw.name !== 'string' || raw.name.trim().length === 0 || raw.name.trim().length > 30) {
+    pushError(context, `${label}: 이름은 1~30자여야 합니다.`);
+    valid = false;
+  }
+  if (typeof raw.rate !== 'number' || !Number.isInteger(raw.rate) || raw.rate < 0 || raw.rate > 100) {
+    pushError(context, `${label}: 할인율은 0~100 정수여야 합니다.`);
+    valid = false;
+  }
+  if (!isValidAmount(raw.target)) {
+    pushError(context, `${label}: 목표 실적이 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (!isCategory(raw.category)) {
+    pushError(context, `${label}: 분류가 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (!isSortOrder(raw.sortOrder)) {
+    pushError(context, `${label}: 표시 순서가 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (raw.archivedAt !== null && !isIsoDateString(raw.archivedAt)) {
+    pushError(context, `${label}: 보관 시각이 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (!isIsoDateString(raw.createdAt) || !isIsoDateString(raw.updatedAt)) {
+    pushError(context, `${label}: 등록/수정 시각이 올바르지 않습니다.`);
+    valid = false;
+  }
+  return valid;
+}
+
+function validateMonth(raw: unknown, index: number, context: ValidationContext): raw is MonthRecord {
+  if (!isRecord(raw)) {
+    pushError(context, `월 ${index + 1}번 항목이 올바르지 않습니다.`);
+    return false;
+  }
+  const label = `월 ${index + 1}번`;
+  let valid = true;
+  if (!isValidMonthKey(raw.month)) {
+    pushError(context, `${label}: 월 형식이 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (!isIsoDateString(raw.createdAt)) {
+    pushError(context, `${label}: 생성 시각이 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (raw.source !== 'auto' && raw.source !== 'manual') {
+    pushError(context, `${label}: 생성 방식이 올바르지 않습니다.`);
+    valid = false;
+  }
+  return valid;
+}
+
+function validateMonthlyCard(
+  raw: unknown,
+  index: number,
+  context: ValidationContext,
+): raw is MonthlyCardRecord {
+  if (!isRecord(raw)) {
+    pushError(context, `월별 카드 ${index + 1}번 항목이 올바르지 않습니다.`);
+    return false;
+  }
+  const label = `월별 카드 ${index + 1}번`;
+  let valid = true;
+  if (!isValidMonthKey(raw.month)) {
+    pushError(context, `${label}: 월 형식이 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (!isNonEmptyString(raw.cardId)) {
+    pushError(context, `${label}: 카드 id가 없습니다.`);
+    valid = false;
+  }
+  if (typeof raw.name !== 'string' || raw.name.trim().length === 0 || raw.name.trim().length > 30) {
+    pushError(context, `${label}: 이름은 1~30자여야 합니다.`);
+    valid = false;
+  }
+  if (typeof raw.rate !== 'number' || !Number.isInteger(raw.rate) || raw.rate < 0 || raw.rate > 100) {
+    pushError(context, `${label}: 할인율은 0~100 정수여야 합니다.`);
+    valid = false;
+  }
+  if (!isValidAmount(raw.target)) {
+    pushError(context, `${label}: 목표 실적이 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (!isCategory(raw.category)) {
+    pushError(context, `${label}: 분류가 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (!isSortOrder(raw.sortOrder)) {
+    pushError(context, `${label}: 표시 순서가 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (!isIsoDateString(raw.createdAt) || !isIsoDateString(raw.updatedAt)) {
+    pushError(context, `${label}: 등록/수정 시각이 올바르지 않습니다.`);
+    valid = false;
+  }
+  return valid;
+}
+
+function validateEntry(raw: unknown, index: number, context: ValidationContext): raw is EntryRecord {
+  if (!isRecord(raw)) {
+    pushError(context, `사용 내역 ${index + 1}번 항목이 올바르지 않습니다.`);
+    return false;
+  }
+  const label = `사용 내역 ${index + 1}번`;
+  let valid = true;
+  if (!isNonEmptyString(raw.id)) {
+    pushError(context, `${label}: id가 없습니다.`);
+    valid = false;
+  }
+  if (!isValidMonthKey(raw.month)) {
+    pushError(context, `${label}: 월 형식이 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (!isNonEmptyString(raw.cardId)) {
+    pushError(context, `${label}: 카드 id가 없습니다.`);
+    valid = false;
+  }
+  if (!isValidAmount(raw.amount)) {
+    pushError(context, `${label}: 금액이 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (!isIsoDateString(raw.createdAt) || !isIsoDateString(raw.updatedAt)) {
+    pushError(context, `${label}: 등록/수정 시각이 올바르지 않습니다.`);
+    valid = false;
+  }
+  return valid;
+}
+
+function validateMeta(raw: unknown, context: ValidationContext): raw is MetaRecord[] {
+  if (raw === undefined) return true;
+  if (!Array.isArray(raw)) {
+    pushError(context, '설정(meta) 항목이 올바르지 않습니다.');
+    return false;
+  }
+  const seen = new Set<string>();
+  let valid = true;
+  raw.forEach((item, index) => {
+    if (!isRecord(item) || !isNonEmptyString(item.key) || typeof item.value !== 'string') {
+      pushError(context, `설정 ${index + 1}번 항목이 올바르지 않습니다.`);
+      valid = false;
+      return;
+    }
+    if (seen.has(item.key)) {
+      pushError(context, `설정 키가 중복되었습니다: ${item.key}`);
+      valid = false;
+    }
+    seen.add(item.key);
+    if (item.key === ACTIVE_MONTH_KEY && !isValidMonthKey(item.value)) {
+      pushError(context, '활성 월 설정이 올바르지 않습니다.');
+      valid = false;
+    }
+  });
+  return valid;
+}
+
+/**
+ * 백업 JSON을 검증한다.
+ * 버전/필드/참조/중복/금액 합계를 확인하고, 문제가 있으면 아무 것도 수정하지 않는다.
+ */
+export function validateBackup(raw: unknown): BackupValidationResult {
+  const context: ValidationContext = { errors: [], warnings: [] };
+
+  if (!isRecord(raw)) {
+    return { ok: false, errors: ['백업 파일 형식이 아닙니다.'] };
+  }
+  if (raw.app !== BACKUP_APP) {
+    pushError(context, '이 앱에서 만든 백업 파일이 아닙니다.');
+  }
+  if (raw.version !== BACKUP_VERSION) {
+    pushError(context, `지원하지 않는 백업 버전입니다. (지원 버전: ${BACKUP_VERSION})`);
+  }
+  if (!isIsoDateString(raw.exportedAt)) {
+    context.warnings.push('백업 생성 시각 정보가 없습니다.');
+  }
+  if (!isRecord(raw.data)) {
+    pushError(context, '백업 데이터가 없습니다.');
+    return { ok: false, errors: context.errors };
+  }
+
+  const { cards, months, monthlyCards, entries, meta } = raw.data;
+  if (!Array.isArray(cards)) pushError(context, '카드 목록이 없습니다.');
+  if (!Array.isArray(months)) pushError(context, '월 목록이 없습니다.');
+  if (!Array.isArray(monthlyCards)) pushError(context, '월별 카드 목록이 없습니다.');
+  if (!Array.isArray(entries)) pushError(context, '사용 내역 목록이 없습니다.');
+  if (context.errors.length > 0) {
+    return { ok: false, errors: context.errors };
+  }
+
+  const cardList = cards as unknown[];
+  const monthList = months as unknown[];
+  const monthlyCardList = monthlyCards as unknown[];
+  const entryList = entries as unknown[];
+
+  cardList.forEach((item, index) => validateCard(item, index, context));
+  monthList.forEach((item, index) => validateMonth(item, index, context));
+  monthlyCardList.forEach((item, index) => validateMonthlyCard(item, index, context));
+  entryList.forEach((item, index) => validateEntry(item, index, context));
+  validateMeta(meta, context);
+
+  if (context.errors.length > 0) {
+    return { ok: false, errors: context.errors };
+  }
+
+  const cardIds = new Set<string>();
+  for (const card of cardList as CardRecord[]) {
+    if (cardIds.has(card.id)) pushError(context, `카드 id가 중복되었습니다: ${card.id}`);
+    cardIds.add(card.id);
+  }
+
+  const monthKeys = new Set<string>();
+  for (const month of monthList as MonthRecord[]) {
+    if (monthKeys.has(month.month)) pushError(context, `월이 중복되었습니다: ${month.month}`);
+    monthKeys.add(month.month);
+  }
+
+  const snapshotKeys = new Set<string>();
+  for (const snapshot of monthlyCardList as MonthlyCardRecord[]) {
+    const key = `${snapshot.month}/${snapshot.cardId}`;
+    if (snapshotKeys.has(key)) pushError(context, `월별 카드가 중복되었습니다: ${key}`);
+    snapshotKeys.add(key);
+    if (!monthKeys.has(snapshot.month)) {
+      pushError(context, `${snapshot.month} 월 기록 없이 카드 스냅샷이 존재합니다.`);
+    }
+    if (!cardIds.has(snapshot.cardId)) {
+      pushError(context, `존재하지 않는 카드(${snapshot.cardId})의 월별 설정이 있습니다.`);
+    }
+  }
+
+  const entryIds = new Set<string>();
+  const totalsByCard = new Map<string, number>();
+  for (const entry of entryList as EntryRecord[]) {
+    if (entryIds.has(entry.id)) pushError(context, `사용 내역 id가 중복되었습니다: ${entry.id}`);
+    entryIds.add(entry.id);
+    if (!monthKeys.has(entry.month)) {
+      pushError(context, `존재하지 않는 월(${entry.month})의 사용 내역이 있습니다.`);
+    }
+    if (!cardIds.has(entry.cardId)) {
+      pushError(context, `존재하지 않는 카드(${entry.cardId})의 사용 내역이 있습니다.`);
+    }
+    const totalKey = `${entry.month}/${entry.cardId}`;
+    const next = (totalsByCard.get(totalKey) ?? 0) + entry.amount;
+    if (!Number.isSafeInteger(next)) {
+      pushError(context, `사용 내역 합계가 너무 큽니다: ${totalKey}`);
+    } else {
+      totalsByCard.set(totalKey, next);
+    }
+  }
+
+  if (context.errors.length > 0) {
+    return { ok: false, errors: context.errors };
+  }
+
+  return {
+    ok: true,
+    warnings: context.warnings,
+    value: {
+      app: BACKUP_APP,
+      version: BACKUP_VERSION,
+      exportedAt: raw.exportedAt as string,
+      data: {
+        cards: cardList.slice() as CardRecord[],
+        months: monthList.slice() as MonthRecord[],
+        monthlyCards: monthlyCardList.slice() as MonthlyCardRecord[],
+        entries: entryList.slice() as EntryRecord[],
+        meta: (Array.isArray(meta) ? meta.slice() : []) as MetaRecord[],
+      },
+    },
+  };
+}
+
+export async function createBackup(
+  database: AppDatabase = db,
+  now: Date = new Date(),
+): Promise<BackupFile> {
+  const [cards, months, monthlyCards, entries, meta] = await Promise.all([
+    database.cards.toArray(),
+    database.months.toArray(),
+    database.monthlyCards.toArray(),
+    database.entries.toArray(),
+    database.meta.toArray(),
+  ]);
+
+  return {
+    app: BACKUP_APP,
+    version: BACKUP_VERSION,
+    exportedAt: now.toISOString(),
+    data: { cards, months, monthlyCards, entries, meta },
+  };
+}
+
+export function serializeBackup(backup: BackupFile): string {
+  return `${JSON.stringify(backup, null, 2)}\n`;
+}
+
+export function backupFileName(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '00';
+  const hour = get('hour') === '24' ? '00' : get('hour');
+  return `card-performance-backup-${get('year')}-${get('month')}-${get('day')}-${hour}${get('minute')}.json`;
+}
+
+function resolveRestoredActiveMonth(backup: BackupFile, now: Date): string {
+  const metaMonth = backup.data.meta.find((item) => item.key === ACTIVE_MONTH_KEY)?.value;
+  const monthKeys = new Set(backup.data.months.map((month) => month.month));
+  if (isValidMonthKey(metaMonth) && monthKeys.has(metaMonth)) return metaMonth;
+  const latest = maxMonth(backup.data.months.map((month) => month.month));
+  if (latest) return latest;
+  return seoulMonthKey(now);
+}
+
+/**
+ * 검증된 백업으로 전체 데이터를 단일 트랜잭션에서 교체한다.
+ * 검증 실패 또는 저장 중 오류 발생 시 기존 데이터는 그대로 유지된다.
+ */
+export async function restoreBackup(
+  raw: unknown,
+  database: AppDatabase = db,
+  now: Date = new Date(),
+): Promise<RestoreSummary> {
+  const result = validateBackup(raw);
+  if (!result.ok) {
+    throw new AppError('INVALID_BACKUP', result.errors.join('\n'));
+  }
+  const backup = result.value;
+  const activeMonth = resolveRestoredActiveMonth(backup, now);
+
+  await database.transaction(
+    'rw',
+    [database.cards, database.months, database.monthlyCards, database.entries, database.meta],
+    async () => {
+      await database.entries.clear();
+      await database.monthlyCards.clear();
+      await database.months.clear();
+      await database.cards.clear();
+      await database.meta.clear();
+
+      await database.cards.bulkAdd(backup.data.cards);
+      await database.months.bulkAdd(backup.data.months);
+      await database.monthlyCards.bulkAdd(backup.data.monthlyCards);
+      await database.entries.bulkAdd(backup.data.entries);
+
+      const otherMeta = backup.data.meta.filter((item) => item.key !== ACTIVE_MONTH_KEY);
+      await database.meta.bulkAdd([...otherMeta, { key: ACTIVE_MONTH_KEY, value: activeMonth }]);
+    },
+  );
+
+  return {
+    cards: backup.data.cards.length,
+    months: backup.data.months.length,
+    monthlyCards: backup.data.monthlyCards.length,
+    entries: backup.data.entries.length,
+    activeMonth,
+  };
+}

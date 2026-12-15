@@ -4,7 +4,9 @@ import { useApp } from '../app/AppContext';
 import { ErrorBanner, InfoBanner } from '../components/Banners';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
+  CalculatorIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   ChevronUpIcon,
   DownloadIcon,
   UploadIcon,
@@ -494,6 +496,17 @@ export function SettingsScreen() {
             <li>지난 달 기록도 수정할 수 있으며, 변경 내용은 해당 월에만 반영됩니다.</li>
           </ul>
           <p className="hint mt-3">카드 실적 관리 · 버전 1.0.0</p>
+        </section>
+
+        <section aria-labelledby="extras-heading" className="panel">
+          <h2 id="extras-heading" className="text-sm font-bold">부가 기능</h2>
+          <Link to="/dinner-calculator" state={{ from: '/settings' }} className="btn-secondary mt-2 w-full justify-between text-left">
+            <span className="flex items-center gap-2">
+              <CalculatorIcon />
+              팀 저녁식대 계산기
+            </span>
+            <ChevronRightIcon className="h-4 w-4" />
+          </Link>
         </section>
       </main>
 

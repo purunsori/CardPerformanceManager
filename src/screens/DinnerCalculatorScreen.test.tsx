@@ -8,10 +8,16 @@ import { renderApp } from '../test/renderApp';
 
 beforeEach(resetAppDatabase);
 
-it('메인 메뉴에서 열고 인원을 즉시 계산·초기화하며 기본 금액은 다시 열어도 유지된다', async () => {
+it('설정의 부가 기능에서 계산기를 열고 돌아와도 기본 금액이 유지된다', async () => {
   const user = userEvent.setup();
   const view = renderApp('/');
-  await user.click(await screen.findByRole('link', { name: '팀 저녁식대 계산기' }));
+  expect(await screen.findByRole('link', { name: '정기 결제 항목' })).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: '팀 저녁식대 계산기' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('link', { name: '설정' }));
+  const extras = await screen.findByRole('region', { name: '부가 기능' });
+  const calculator = within(extras).getByRole('link', { name: '팀 저녁식대 계산기' });
+  expect(calculator).toHaveAttribute('href', '/dinner-calculator');
+  await user.click(calculator);
   const mealPrice = await screen.findByRole('textbox', { name: '1인당 저녁식대' });
   const fund = screen.getByRole('textbox', { name: '팀비' });
   const members = screen.getByRole('textbox', { name: '팀원' });
@@ -42,12 +48,18 @@ it('메인 메뉴에서 열고 인원을 즉시 계산·초기화하며 기본 �
   await waitFor(async () => expect(await readDinnerSettings()).toMatchObject({
     mealPrice: 12_000, teamFund: 100_000, teamMembers: 0, groupLeaders: 0, contractors: 0,
   }));
+  await user.click(screen.getByRole('button', { name: '뒤로 가기' }));
+  expect(await screen.findByRole('heading', { name: '설정', level: 1 })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '뒤로 가기' }));
+  expect(await screen.findByRole('link', { name: '설정' })).toBeInTheDocument();
   view.unmount();
 
   renderApp('/dinner-calculator');
   expect(await screen.findByRole('textbox', { name: '1인당 저녁식대' })).toHaveValue('12000');
   expect(screen.getByRole('textbox', { name: '팀비' })).toHaveValue('100000');
   expect(screen.getByRole('textbox', { name: '그룹장' })).toHaveValue('0');
+  await user.click(screen.getByRole('button', { name: '뒤로 가기' }));
+  expect(await screen.findByRole('heading', { name: '설정', level: 1 })).toBeInTheDocument();
 });
 
 it('보고용 텍스트를 복사하고 복사가 차단되면 직접 선택할 수 있다', async () => {

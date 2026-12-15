@@ -64,6 +64,15 @@ export function GearIcon({ className }: IconProps) {
   );
 }
 
+export function CalculatorIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>
+      <rect x="5" y="3" width="14" height="18" rx="2" />
+      <path d="M8 7h8M8 11h1m3 0h1m3 0h0M8 15h1m3 0h1m3 0h0M8 18h1m3 0h1m3 0h0" />
+    </svg>
+  );
+}
+
 export function PlusIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>

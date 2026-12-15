@@ -499,14 +499,54 @@ test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async (
   await page.goto('./');
   await expect(page.getByRole('link', { name: '백업 카드 상세 보기' })).toContainText('할인율 2.7%');
   await expect(page.getByText('복원 후 사라질 카드')).toHaveCount(0);
+  await page.getByRole('link', { name: '설정', exact: true }).click();
   await page.getByRole('link', { name: '팀 저녁식대 계산기' }).click();
   await expect(page.getByRole('textbox', { name: '팀비' })).toHaveValue('25000');
+});
+
+test('설정 하단의 계산기 메뉴가 라이트·다크와 세 글자 크기에서 동작한다', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('./');
+  await expect(page.getByRole('link', { name: '정기 결제 항목' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '팀 저녁식대 계산기' })).toHaveCount(0);
+  await page.getByRole('link', { name: '설정', exact: true }).click();
+  const extras = page.getByRole('region', { name: '부가 기능' });
+  const menu = extras.getByRole('link', { name: '팀 저녁식대 계산기' });
+  await expect(page.locator('main > section').last()).toHaveAttribute('aria-labelledby', 'extras-heading');
+  await expect(menu).toHaveAttribute('href', '#/dinner-calculator');
+  await expect(menu.locator('svg').first()).toHaveAttribute('aria-hidden', 'true');
+
+  for (const theme of ['라이트', '다크']) {
+    for (const [label, size, scale] of [['기본 100%', '100', 1], ['크게 115%', '115', 1.15], ['매우 크게 130%', '130', 1.3]] as const) {
+      await page.getByRole('radio', { name: theme, exact: true }).check();
+      await page.getByRole('radio', { name: label, exact: true }).check();
+      await expect(page.locator('html')).toHaveAttribute('data-font-size', size);
+      const box = await menu.boundingBox();
+      expect(box?.height).toBeGreaterThanOrEqual(44);
+      expect(await menu.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeCloseTo(14 * scale);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      await menu.click();
+      await expect(page.getByRole('heading', { name: '팀 저녁식대 계산기', level: 1 })).toBeVisible();
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme === '다크' ? 'dark' : 'light');
+      await expect(page.locator('html')).toHaveAttribute('data-font-size', size);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      await page.getByRole('button', { name: '뒤로 가기' }).click();
+      await expect(extras).toBeVisible();
+    }
+  }
+  await page.getByRole('button', { name: '뒤로 가기' }).click();
+  await expect(page.getByRole('link', { name: '정기 결제 항목' })).toBeVisible();
+  await page.goto('./#/dinner-calculator');
+  await expect(page.getByRole('heading', { name: '팀 저녁식대 계산기', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: '뒤로 가기' }).click();
+  await expect(extras).toBeVisible();
 });
 
 test('팀 저녁식대는 월 변경과 독립적이며 오프라인에서 계산·복사·저장된다', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('./');
   const menu = page.getByRole('link', { name: '팀 저녁식대 계산기' });
+  await page.getByRole('link', { name: '설정', exact: true }).click();
   await menu.click();
   await expect(page.getByRole('heading', { level: 1, name: '팀 저녁식대 계산기' })).toBeVisible();
   await page.getByRole('textbox', { name: '1인당 저녁식대' }).fill('12000');
@@ -522,6 +562,7 @@ test('팀 저녁식대는 월 변경과 독립적이며 오프라인에서 계�
   await page.goto('./');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel(1));
   await expect(page.getByRole('region', { name: '전체 실적 요약' }).locator('dd')).toHaveText(['0', '0', '0']);
+  await page.getByRole('link', { name: '설정', exact: true }).click();
   await menu.click();
   await expect(page.getByRole('textbox', { name: '팀원' })).toHaveValue('14');
   await expect(page.getByRole('textbox', { name: '그룹장' })).toHaveValue('1');
@@ -754,8 +795,11 @@ test('서비스 워커가 새 버전으로 교체되어도 저장된 실적과 �
     await expect(page.getByRole('region', { name: '전체 실적 요약' }).locator('dd')).toHaveText(['100,000', '50,000', '50,000']);
     await page.getByRole('link', { name: '정기 결제 항목' }).click();
     await expect(page.getByRole('button', { name: '업데이트 보존 항목 완료 취소' })).toBeVisible();
-    await page.goto(new URL('#/dinner-calculator', release).href);
+    await page.goto(new URL('#/settings', release).href);
+    await page.getByRole('region', { name: '부가 기능' }).getByRole('link', { name: '팀 저녁식대 계산기' }).click();
     await expect(page.getByRole('textbox', { name: '팀비' })).toHaveValue('23000');
+    await page.getByRole('button', { name: '뒤로 가기' }).click();
+    await expect(page.getByRole('region', { name: '부가 기능' })).toBeVisible();
   } finally {
     await page.close();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

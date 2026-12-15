@@ -101,7 +101,7 @@ export function DinnerCalculatorScreen() {
   return (
     <div className="app-shell pb-10">
       <SkipLink />
-      <ScreenHeader title="팀 저녁식대 계산기" />
+      <ScreenHeader title="팀 저녁식대 계산기" returnTo="/settings" />
       <main id="main" tabIndex={-1} className="flex-1 space-y-4 px-4 pt-4">
         {!settings && (loadError ? (
           <ErrorBanner message={loadError} onRetry={() => {

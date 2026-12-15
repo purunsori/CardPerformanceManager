@@ -175,11 +175,6 @@ export function MainScreen() {
               <ChevronRightIcon className="h-4 w-4" />
             </Link>
 
-            <Link to="/dinner-calculator" className="btn-secondary w-full justify-between">
-              팀 저녁식대 계산기
-              <ChevronRightIcon className="h-4 w-4" />
-            </Link>
-
             <SummaryPanel totals={data.summary.overall} />
 
             <div className="category-grid gap-3">

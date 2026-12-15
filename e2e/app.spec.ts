@@ -162,7 +162,10 @@ test('백업 파일을 내려받고 그 파일로 복원할 수 있다', async (
   await expect(page.getByText('복원 후 사라질 카드')).toHaveCount(0);
 });
 
-test('서비스 워커 등록 후 오프라인에서도 앱이 열린다', async ({ page, context }) => {
+test('서비스 워커 등록 후 오프라인에서도 저장된 데이터와 함께 앱이 열린다', async ({
+  page,
+  context,
+}) => {
   await page.goto('./');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
 
@@ -175,6 +178,14 @@ test('서비스 워커 등록 후 오프라인에서도 앱이 열린다', async
     { timeout: 60_000 },
   );
 
+  // 오프라인 상태에서도 남아 있어야 하는 데이터를 먼저 저장한다.
+  await createCard(page, '오프라인 카드', '50000');
+  await page.getByRole('textbox', { name: '사용금액' }).fill('10000');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('10,000원 추가 완료')).toBeVisible();
+  await page.goto('./');
+  await expect(page.getByRole('link', { name: '오프라인 카드 상세 보기' })).toBeVisible();
+
   // 컨트롤러가 생기도록 한 번 새로고침한 뒤 오프라인으로 전환한다.
   await page.reload();
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, {
@@ -184,7 +195,29 @@ test('서비스 워커 등록 후 오프라인에서도 앱이 열린다', async
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
+  await expect(page.getByRole('link', { name: '오프라인 카드 상세 보기' })).toBeVisible();
+  await expect(page.getByRole('region', { name: '전체 실적 요약' })).toContainText('10,000원');
   await page.getByRole('link', { name: '설정' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '설정' })).toBeVisible();
   await context.setOffline(false);
+});
+
+test('앱을 닫았다 다시 열어도 저장한 데이터가 유지된다', async ({ page, context }) => {
+  await createCard(page, '재실행 카드', '100000');
+  await page.getByRole('textbox', { name: '사용금액' }).fill('40000');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('40,000원 추가 완료')).toBeVisible();
+
+  // 브라우저 탭(앱)을 닫고 새 탭에서 다시 연다. IndexedDB 데이터는 유지되어야 한다.
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto('./');
+
+  await expect(reopened.getByRole('link', { name: '재실행 카드 상세 보기' })).toBeVisible();
+  await expect(reopened.getByRole('region', { name: '전체 실적 요약' })).toContainText(
+    '40,000원',
+  );
+
+  await reopened.getByRole('link', { name: '재실행 카드 상세 보기' }).click();
+  await expect(reopened.getByRole('region', { name: '사용 내역' })).toContainText('40,000원');
 });

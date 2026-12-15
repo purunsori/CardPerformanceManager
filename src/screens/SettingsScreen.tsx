@@ -18,15 +18,23 @@ import {
   backupFileName,
   countBackupRecords,
   createBackup,
+  getCurrentBackupValidation,
   getCurrentRecordCounts,
+  getRestoreRecoverySnapshot,
+  getRestoreSafetySnapshot,
+  hasRestoreRecoverySnapshot,
   hasRestoreSafetySnapshot,
   MAX_BACKUP_BYTES,
   restoreBackup,
+  restoreRecoveryFileName,
   serializeBackup,
+  serializeRestoreRecoverySnapshot,
   undoLastRestore,
   validateBackup,
   type BackupRecordCounts,
+  type CurrentBackupValidation,
 } from '../db/backup';
+import { db } from '../db/db';
 import { countMonthEntries } from '../db/entriesRepo';
 import { readLastBackupAt, writeLastBackupAt } from '../db/metaRepo';
 import {
@@ -100,9 +108,17 @@ export function SettingsScreen() {
     currentCounts: BackupRecordCounts;
     targetCounts: BackupRecordCounts;
     includesDinnerCalculator: boolean;
+    hasSafetySnapshot: boolean;
+    currentValidation: CurrentBackupValidation;
   } | null>(null);
   const [restoreErrors, setRestoreErrors] = useState<string[]>([]);
   const [hasSafetySnapshot, setHasSafetySnapshot] = useState(false);
+  const [hasRecoverySnapshot, setHasRecoverySnapshot] = useState(false);
+  const [currentValidation, setCurrentValidation] = useState<CurrentBackupValidation>({
+    ok: true,
+    errors: [],
+  });
+  const [restoreRiskConfirmed, setRestoreRiskConfirmed] = useState(false);
   const [confirmUndoRestore, setConfirmUndoRestore] = useState(false);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
   const [storageStatus, setStorageStatus] = useState<StoragePersistenceStatus>('unavailable');
@@ -113,19 +129,24 @@ export function SettingsScreen() {
     let cancelled = false;
     void (async () => {
       try {
-        const [monthList, cardList, entryCount, safety, backupAt] = await Promise.all([
-          listMonths(),
-          listActiveCards(),
-          activeMonth ? countMonthEntries(activeMonth) : Promise.resolve(0),
-          hasRestoreSafetySnapshot(),
-          readLastBackupAt(),
-        ]);
+        const [monthList, cardList, entryCount, safety, backupAt, validation, recovery] =
+          await Promise.all([
+            listMonths(),
+            listActiveCards(),
+            activeMonth ? countMonthEntries(activeMonth) : Promise.resolve(0),
+            hasRestoreSafetySnapshot(),
+            readLastBackupAt(),
+            getCurrentBackupValidation(),
+            hasRestoreRecoverySnapshot(),
+          ]);
         if (cancelled) return;
         setMonths(monthList);
         setCards(cardList);
         setActiveEntryCount(entryCount);
         setHasSafetySnapshot(safety);
         setLastBackupAt(backupAt);
+        setCurrentValidation(validation);
+        setHasRecoverySnapshot(recovery);
         setLoadError(null);
       } catch (error) {
         if (!cancelled) setLoadError(toErrorMessage(error));
@@ -227,7 +248,10 @@ export function SettingsScreen() {
       const backupAt = new Date(backup.exportedAt);
       await writeLastBackupAt(backupAt);
       setLastBackupAt(backup.exportedAt);
-      setStatus({ tone: 'success', text: '백업 파일을 내려받았습니다. 안전한 곳에 보관해 주세요.' });
+      setStatus({
+        tone: 'success',
+        text: '백업 파일 내보내기를 요청했습니다. 다운로드 폴더에 파일이 저장됐는지 확인해 주세요.',
+      });
     } catch (error) {
       setStatus({ tone: 'error', text: toErrorMessage(error) });
     } finally {
@@ -272,11 +296,20 @@ export function SettingsScreen() {
     }
 
     try {
+      const [currentCounts, validation, safety] = await Promise.all([
+        getCurrentRecordCounts(),
+        getCurrentBackupValidation(),
+        hasRestoreSafetySnapshot(),
+      ]);
+      setCurrentValidation(validation);
+      setRestoreRiskConfirmed(false);
       setPendingRestore({
         raw: parsed,
-        currentCounts: await getCurrentRecordCounts(),
+        currentCounts,
         targetCounts: countBackupRecords(result.value.data),
         includesDinnerCalculator: result.includesDinnerCalculator,
+        hasSafetySnapshot: safety,
+        currentValidation: validation,
       });
     } catch (error) {
       setRestoreErrors([`현재 데이터 개수를 확인하지 못해 복원을 중단했습니다. ${toErrorMessage(error)}`]);
@@ -285,22 +318,67 @@ export function SettingsScreen() {
 
   const handleRestore = async () => {
     if (!pendingRestore) return;
+    const wasCorrupted = !pendingRestore.currentValidation.ok;
     setBusy(true);
     try {
-      const summary = await restoreBackup(pendingRestore.raw);
+      const summary = await restoreBackup(pendingRestore.raw, db, new Date(), {
+        allowCorruptedCurrentRecovery: wasCorrupted,
+        overwriteSafetyConfirmed: pendingRestore.hasSafetySnapshot,
+      });
       const month = await syncActiveMonth();
       switchActiveMonth(month);
       bump();
       setPendingRestore(null);
       setRestoreErrors([]);
-      setHasSafetySnapshot(true);
+      setRestoreRiskConfirmed(false);
+      setHasSafetySnapshot(!wasCorrupted);
+      setHasRecoverySnapshot((previous) => previous || wasCorrupted);
       setStatus({
         tone: 'success',
-        text: `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건, 정기 결제 항목 ${summary.recurringItems}개, 정기 결제 완료 ${summary.recurringCompletions}건. 필요하면 아래에서 복원 직전 상태로 되돌릴 수 있습니다.`,
+        text: wasCorrupted
+          ? `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건. 손상된 이전 데이터는 원본 복구 사본으로 별도 보관했습니다.`
+          : `복원 완료: 카드 ${summary.cards}개, 월 ${summary.months}개, 사용 내역 ${summary.entries}건, 정기 결제 항목 ${summary.recurringItems}개, 정기 결제 완료 ${summary.recurringCompletions}건. 필요하면 아래에서 복원 직전 상태로 되돌릴 수 있습니다.`,
       });
     } catch (error) {
       setPendingRestore(null);
+      setRestoreRiskConfirmed(false);
       setRestoreErrors(toErrorMessage(error).split('\n'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportSafetySnapshot = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const safety = await getRestoreSafetySnapshot();
+      if (!safety) throw new Error('내보낼 안전 사본이 없습니다.');
+      downloadTextFile(backupFileName(), serializeBackup(safety));
+      setStatus({
+        tone: 'success',
+        text: '안전 사본 파일 내보내기를 요청했습니다. 다운로드 폴더에 파일이 저장됐는지 확인해 주세요.',
+      });
+    } catch (error) {
+      setStatus({ tone: 'error', text: toErrorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportRecoverySnapshot = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const recovery = await getRestoreRecoverySnapshot();
+      if (!recovery) throw new Error('내보낼 손상 데이터 원본 사본이 없습니다.');
+      downloadTextFile(restoreRecoveryFileName(), serializeRestoreRecoverySnapshot(recovery));
+      setStatus({
+        tone: 'success',
+        text: '손상 데이터 원본 사본 내보내기를 요청했습니다. 다운로드 폴더에 파일이 저장됐는지 확인해 주세요.',
+      });
+    } catch (error) {
+      setStatus({ tone: 'error', text: toErrorMessage(error) });
     } finally {
       setBusy(false);
     }
@@ -478,14 +556,20 @@ export function SettingsScreen() {
             백업해 주세요.
           </p>
           <p className="hint mt-2" role="status">
-            마지막 백업:{' '}
-            {lastBackupAt ? formatSeoulDateTime(lastBackupAt) : '아직 백업한 기록이 없습니다.'}
+            마지막 백업 내보내기 요청:{' '}
+            {lastBackupAt ? formatSeoulDateTime(lastBackupAt) : '아직 백업 내보내기 요청 기록이 없습니다.'}
           </p>
           {shouldRecommendBackup ? (
             <p className="mt-1 text-sm font-semibold text-amber-700 dark:text-amber-300" role="status">
               {lastBackupAt
-                ? '마지막 백업 이후 7일이 지났습니다. 백업을 권장합니다.'
-                : '아직 백업한 기록이 없습니다. 백업을 권장합니다.'}
+                ? '마지막 백업 내보내기 요청 이후 7일이 지났습니다. 백업 파일을 확인하고 새로 내보내기를 권장합니다.'
+                : '아직 백업 내보내기 요청 기록이 없습니다. 백업을 권장합니다.'}
+            </p>
+          ) : null}
+          {!currentValidation.ok ? (
+            <p className="mt-2 text-sm font-semibold text-rose-700 dark:text-rose-300" role="alert">
+              현재 데이터 검증에 실패했습니다: {currentValidation.errors.slice(0, 3).join(' ')} 정상 백업으로
+              복구하려면 위험을 확인해야 하며, 손상 데이터는 원본 복구 사본으로 별도 보관됩니다.
             </p>
           ) : null}
           <p className="hint mt-2" role="status">
@@ -514,7 +598,31 @@ export function SettingsScreen() {
               >
                 복원 직전 상태로 되돌리기
               </button>
-              <p className="hint mt-1">가장 최근 복원 직전 전체 데이터의 안전 사본이 이 기기에 보관되어 있습니다.</p>
+              <button
+                type="button"
+                className="btn-secondary mt-2 w-full"
+                onClick={() => void handleExportSafetySnapshot()}
+                disabled={busy}
+              >
+                안전 사본 파일 내보내기
+              </button>
+              <p className="hint mt-1">
+                가장 최근 복원 직전 전체 데이터의 안전 사본이 이 기기에 보관되어 있습니다. 브라우저 데이터를
+                삭제하면 안전 사본도 함께 소실될 수 있으므로 별도 파일 백업을 권장합니다.
+              </p>
+            </>
+          ) : null}
+          {hasRecoverySnapshot ? (
+            <>
+              <button
+                type="button"
+                className="btn-secondary mt-3 w-full"
+                onClick={() => void handleExportRecoverySnapshot()}
+                disabled={busy}
+              >
+                손상 데이터 원본 사본 내보내기
+              </button>
+              <p className="hint mt-1">검증에 실패했던 이전 데이터의 원본 사본입니다. 운영 데이터로 직접 복원되지 않습니다.</p>
             </>
           ) : null}
           <button
@@ -545,8 +653,9 @@ export function SettingsScreen() {
             백업 파일 선택
           </button>
           <p className="hint mt-2">
-            복원 시 파일의 버전, 필드, 참조, 중복, 금액을 검사합니다. 복원 전 현재 데이터의 안전 사본을 만들고
-            검증하며, 실패하면 복원하지 않습니다. 검사에 실패하면 기존 데이터는 그대로 유지됩니다.
+            복원 시 파일의 버전, 필드, 참조, 중복, 금액을 검사합니다. 현재 데이터가 정상이면 안전 사본을 만들고,
+            손상됐으면 원본 복구 사본을 별도로 보관한 뒤 명시적 확인 후에만 복구합니다. 검사에 실패하면 기존
+            데이터는 그대로 유지됩니다.
           </p>
         </section>
 
@@ -664,15 +773,57 @@ export function SettingsScreen() {
         title="백업으로 복원할까요?"
         description={
           pendingRestore
-            ? `아래 데이터를 백업 내용으로 교체합니다.\n현재 데이터: ${formatRecordCounts(pendingRestore.currentCounts)}\n복원할 데이터: ${formatRecordCounts(pendingRestore.targetCounts)}\n${pendingRestore.includesDinnerCalculator ? '팀 저녁식대 계산기의 마지막 입력값도 복원합니다.' : '이 백업에는 팀 저녁식대 계산기 기록이 없어 현재 입력값을 유지합니다.'}\n복원 전 전체 데이터의 안전 사본을 먼저 만들고 검증합니다. 생성에 실패하면 복원하지 않으며, 복원 후에는 직전 상태로 되돌릴 수 있습니다.`
+            ? `아래 데이터를 백업 내용으로 교체합니다.\n현재 데이터: ${formatRecordCounts(pendingRestore.currentCounts)}\n복원할 데이터: ${formatRecordCounts(pendingRestore.targetCounts)}\n${pendingRestore.includesDinnerCalculator ? '팀 저녁식대 계산기의 마지막 입력값도 복원합니다.' : '이 백업에는 팀 저녁식대 계산기 기록이 없어 현재 입력값을 유지합니다.'}\n${
+                pendingRestore.currentValidation.ok
+                  ? '복원 전 전체 데이터의 안전 사본을 먼저 만들고 검증합니다. 생성에 실패하면 복원하지 않으며, 복원 후에는 직전 상태로 되돌릴 수 있습니다.'
+                  : '현재 데이터 검증에 실패했습니다. 손상 데이터는 검증되지 않은 원본 복구 사본으로 별도 보관되며 운영 데이터로 되돌릴 수 없습니다.'
+              }${
+                pendingRestore.hasSafetySnapshot && pendingRestore.currentValidation.ok
+                  ? '\n기존 안전 사본은 새 사본으로 덮어씁니다. 먼저 파일을 내보낼 수 있습니다.'
+                  : ''
+              }`
             : ''
         }
         confirmLabel="복원"
         tone="danger"
         busy={busy}
+        confirmDisabled={
+          pendingRestore !== null &&
+          (pendingRestore.hasSafetySnapshot || !pendingRestore.currentValidation.ok) &&
+          !restoreRiskConfirmed
+        }
         onConfirm={() => void handleRestore()}
-        onCancel={() => setPendingRestore(null)}
-      />
+        onCancel={() => {
+          setPendingRestore(null);
+          setRestoreRiskConfirmed(false);
+        }}
+      >
+        {pendingRestore &&
+        (pendingRestore.hasSafetySnapshot || !pendingRestore.currentValidation.ok) ? (
+          <div className="mt-3 space-y-2">
+            {!pendingRestore.currentValidation.ok ? (
+              <p role="alert" className="text-sm font-semibold text-rose-700 dark:text-rose-300">
+                현재 데이터 검증 실패: {pendingRestore.currentValidation.errors.slice(0, 3).join(' ')}
+              </p>
+            ) : null}
+            {pendingRestore.hasSafetySnapshot && pendingRestore.currentValidation.ok ? (
+              <p className="hint">
+                기존 안전 사본은 이 브라우저 저장소에 남아 있습니다. 브라우저 데이터를 삭제하면 함께 소실될 수
+                있으므로 필요하면 취소 후 먼저 파일로 내보내 주세요.
+              </p>
+            ) : null}
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">
+              <input
+                type="checkbox"
+                checked={restoreRiskConfirmed}
+                onChange={(event) => setRestoreRiskConfirmed(event.target.checked)}
+                className="h-5 w-5 shrink-0 accent-rose-600"
+              />
+              위 위험을 확인했습니다
+            </label>
+          </div>
+        ) : null}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmUndoRestore}

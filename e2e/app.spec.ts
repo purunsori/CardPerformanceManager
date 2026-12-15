@@ -876,12 +876,40 @@ test('서비스 워커가 새 버전으로 교체되어도 저장된 실적과 �
     const initialVersions = new Set(versions.keys());
 
     updated = true;
+    const bundleBeforeUpdate = await page.locator('script[type=module][src]').getAttribute('src');
     await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
       await registration.update();
     });
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect.poll(() => page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      return Boolean(registration.waiting);
+    }), { timeout: 20_000 }).toBe(true);
+
     const prompt = page.getByRole('region', { name: '앱 업데이트' });
+    // 글자 크기 라디오 입력에 포커스가 있는 동안에는 안내를 보류한다.
+    await page.getByRole('radio', { name: '매우 크게 130%', exact: true }).focus();
+    await page.waitForTimeout(1200);
+    await expect(prompt).toHaveCount(0);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(prompt).toBeVisible();
+
+    // 대화상자가 열려 있으면 안내를 보류한다.
+    await page.getByRole('button', { name: `새 달 시작 (${seoulMonthLabel(1)})` }).click();
+    const monthDialog = page.getByRole('dialog', { name: '새 달을 시작할까요?' });
+    await expect(monthDialog).toBeVisible();
+    await expect(prompt).toHaveCount(0);
+    await monthDialog.getByRole('button', { name: '취소' }).click();
+    await expect(prompt).toBeVisible();
+
+    // 나중에는 현재 버전을 유지하고, 앱 복귀 시 안내가 다시 나타난다.
+    await prompt.getByRole('button', { name: '나중에' }).click();
+    await expect(prompt).toHaveCount(0);
+    await expect(page.locator('script[type=module][src]')).toHaveAttribute('src', bundleBeforeUpdate!);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     await expect(prompt).toBeVisible();
     await prompt.getByRole('button', { name: '지금 업데이트' }).click();
     await expect.poll(() => [...versions].filter(([id]) => !initialVersions.has(id)).map(([, status]) => status), { timeout: 20_000 })

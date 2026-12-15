@@ -1,5 +1,5 @@
 # 배포
 
-GitHub Actions는 린트, 타입 검사, 단위·통합 테스트, 프로덕션 빌드, Playwright Chromium E2E를 이 순서로 실행하고 모두 성공했을 때만 Pages 배포 잡으로 진행한다. 워크플로 기본 권한은 `contents: read`이며 Pages 쓰기 권한은 배포 잡에만 둔다.
+GitHub Actions는 린트, 타입 검사, 단위·통합 테스트, 프로덕션 빌드, Playwright Chromium E2E를 이 순서로 실행하고 모두 성공했을 때만 Pages 배포 잡으로 진행한다. 워크플로 기본 권한은 `contents: read`이며 Pages 쓰기 권한은 배포 잡에만 둔다. Pull Request와 검증 브랜치 전용 CI는 배포 잡 없이 검증만 수행한다.
 
 GitHub Pages용 빌드 및 Actions 설정 작성. 공개 저장소에는 코드/가상 테스트 데이터만 포함. 개인 백업 및 환경 파일 제외. 배포 실행은 사용자 승인 후. HTTPS 주소를 갤럭시 Chrome 또는 지원 브라우저에서 열고 앱 설치/홈 화면 추가. 최초 온라인 실행 후 오프라인 재실행 확인. 저장소 삭제/브라우저 데이터 삭제 전 백업 안내. 실제 배포 및 기기 검증 여부를 구분해 보고.

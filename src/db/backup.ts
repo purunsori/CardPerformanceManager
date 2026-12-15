@@ -22,11 +22,12 @@ import type {
   BackupPayload,
   RecurringCompletionRecord,
   RecurringItemRecord,
+  RestoreRecoveryRecord,
   RestoreSafetyRecord,
 } from '../domain/types';
 import { db, type AppDatabase } from './db';
 import { DINNER_SETTINGS_ID } from './dinnerRepo';
-import { ACTIVE_MONTH_KEY } from './metaRepo';
+import { ACTIVE_MONTH_KEY, LAST_BACKUP_AT_KEY } from './metaRepo';
 
 export const BACKUP_APP = 'CardPerformanceManager' as const;
 export const BACKUP_VERSION = 3;
@@ -34,6 +35,19 @@ export const SUPPORTED_BACKUP_VERSIONS: readonly number[] = [1, 2, 3];
 /** 정상 백업을 막지 않으면서 손상·과대 파일의 파싱을 제한하는 상한(25MiB). */
 export const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
 export const RESTORE_SAFETY_ID = 'current';
+export const RESTORE_RECOVERY_ID = 'current';
+
+export interface RestoreBackupOptions {
+  /** 현재 데이터가 검증에 실패했을 때 원본 복구 사본을 남기고 정상 백업으로 복구한다. */
+  allowCorruptedCurrentRecovery?: boolean;
+  /** 기존 안전 사본을 새 안전 사본으로 덮어쓰는 것을 확인했다. */
+  overwriteSafetyConfirmed?: boolean;
+}
+
+export interface CurrentBackupValidation {
+  ok: boolean;
+  errors: string[];
+}
 
 export interface RestoreSummary {
   cards: number;
@@ -208,6 +222,14 @@ function validateMonthlyCard(
   }
   if (!isSortOrder(raw.sortOrder)) {
     pushError(context, `${label}: 표시 순서가 올바르지 않습니다.`);
+    valid = false;
+  }
+  if (
+    raw.archivedAt !== undefined &&
+    raw.archivedAt !== null &&
+    !isIsoDateString(raw.archivedAt)
+  ) {
+    pushError(context, `${label}: 보관 시각이 올바르지 않습니다.`);
     valid = false;
   }
   if (!isIsoDateString(raw.createdAt) || !isIsoDateString(raw.updatedAt)) {
@@ -749,7 +771,10 @@ function backupTables(database: AppDatabase) {
 }
 
 /** 호출자가 시작한 트랜잭션 안에서 일관되게 현재 데이터를 읽는다. */
-async function readBackupPayload(database: AppDatabase): Promise<BackupPayload> {
+async function readBackupPayload(
+  database: AppDatabase,
+  preserveRawDinner = false,
+): Promise<BackupPayload> {
   const [
     cards,
     months,
@@ -778,7 +803,10 @@ async function readBackupPayload(database: AppDatabase): Promise<BackupPayload> 
     recurringItems,
     recurringCompletions,
     meta,
-    dinnerCalculator: normalizeDinnerSettings(dinnerRecord?.settings),
+    dinnerCalculator:
+      preserveRawDinner && dinnerRecord
+        ? (dinnerRecord.settings as BackupPayload['dinnerCalculator'])
+        : normalizeDinnerSettings(dinnerRecord?.settings),
   };
 }
 
@@ -860,6 +888,14 @@ async function applyBackup(
   activeMonth: string,
   includesDinnerCalculator: boolean,
 ): Promise<void> {
+  const currentLastBackup = await database.meta.get(LAST_BACKUP_AT_KEY);
+  const preservedLastBackup =
+    currentLastBackup &&
+    typeof currentLastBackup.value === 'string' &&
+    !Number.isNaN(Date.parse(currentLastBackup.value))
+      ? { key: LAST_BACKUP_AT_KEY, value: currentLastBackup.value }
+      : null;
+
   await database.entries.clear();
   await database.recurringCompletions.clear();
   await database.recurringItems.clear();
@@ -875,8 +911,14 @@ async function applyBackup(
   await database.recurringItems.bulkAdd(backup.data.recurringItems);
   await database.recurringCompletions.bulkAdd(backup.data.recurringCompletions);
 
-  const otherMeta = backup.data.meta.filter((item) => item.key !== ACTIVE_MONTH_KEY);
-  await database.meta.bulkAdd([...otherMeta, { key: ACTIVE_MONTH_KEY, value: activeMonth }]);
+  const otherMeta = backup.data.meta.filter(
+    (item) => item.key !== ACTIVE_MONTH_KEY && item.key !== LAST_BACKUP_AT_KEY,
+  );
+  await database.meta.bulkAdd([
+    ...otherMeta,
+    { key: ACTIVE_MONTH_KEY, value: activeMonth },
+    ...(preservedLastBackup ? [preservedLastBackup] : []),
+  ]);
 
   if (includesDinnerCalculator) {
     await database.dinnerCalculator.put({
@@ -897,6 +939,51 @@ export async function hasRestoreSafetySnapshot(database: AppDatabase = db): Prom
   return Boolean(await database.restoreSafety.get(RESTORE_SAFETY_ID));
 }
 
+export async function getCurrentBackupValidation(
+  database: AppDatabase = db,
+): Promise<CurrentBackupValidation> {
+  return database.transaction('r', backupTables(database), async () => {
+    const payload = await readBackupPayload(database, true);
+    const validated = validateBackup({
+      app: BACKUP_APP,
+      version: BACKUP_VERSION,
+      exportedAt: new Date().toISOString(),
+      data: payload,
+    });
+    return validated.ok
+      ? { ok: true, errors: [] }
+      : { ok: false, errors: validated.errors };
+  });
+}
+
+export async function hasRestoreRecoverySnapshot(database: AppDatabase = db): Promise<boolean> {
+  return Boolean(await database.restoreRecovery.get(RESTORE_RECOVERY_ID));
+}
+
+export async function getRestoreRecoverySnapshot(
+  database: AppDatabase = db,
+): Promise<RestoreRecoveryRecord | null> {
+  return (await database.restoreRecovery.get(RESTORE_RECOVERY_ID)) ?? null;
+}
+
+export function serializeRestoreRecoverySnapshot(record: RestoreRecoveryRecord): string {
+  return `${JSON.stringify(
+    {
+      app: 'CardPerformanceManagerRecovery',
+      version: 1,
+      exportedAt: record.createdAt,
+      data: record.backup,
+      validationErrors: record.validationErrors,
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+export function restoreRecoveryFileName(now: Date = new Date()): string {
+  return backupFileName(now).replace('backup', 'recovery');
+}
+
 export async function getRestoreSafetySnapshot(
   database: AppDatabase = db,
 ): Promise<BackupFile | null> {
@@ -914,12 +1001,14 @@ export async function getRestoreSafetySnapshot(
 
 /**
  * 복원 전 안전 사본을 생성·검증한 뒤 검증된 백업으로 단일 트랜잭션에서 교체한다.
- * 안전 사본 테이블은 삭제 대상에서 제외되며, 오류 시 전체 트랜잭션이 롤백된다.
+ * 현재 데이터가 손상된 경우 명시적 확인이 있을 때만 원본을 별도 복구 사본으로 보존하고 복구한다.
+ * 안전·복구 사본 테이블은 삭제 대상에서 제외되며, 오류 시 전체 트랜잭션이 롤백된다.
  */
 export async function restoreBackup(
   raw: unknown,
   database: AppDatabase = db,
   now: Date = new Date(),
+  options: RestoreBackupOptions = {},
 ): Promise<RestoreSummary> {
   const result = validateBackup(raw);
   if (!result.ok) {
@@ -931,26 +1020,45 @@ export async function restoreBackup(
 
   await database.transaction(
     'rw',
-    [...backupTables(database), database.restoreSafety],
+    [...backupTables(database), database.restoreSafety, database.restoreRecovery],
     async () => {
-      const current = await readBackupPayload(database);
+      const current = await readBackupPayload(database, true);
       const safetyResult = validateBackup({
         app: BACKUP_APP,
         version: BACKUP_VERSION,
         exportedAt: nowIso,
         data: current,
       });
-      if (!safetyResult.ok) {
-        throw new AppError(
-          'RESTORE_SAFETY_FAILED',
-          `복원 전 안전 사본 생성에 실패해 복원을 중단했습니다. ${safetyResult.errors.join('\n')}`,
-        );
+
+      if (safetyResult.ok) {
+        const existingSafety = await database.restoreSafety.get(RESTORE_SAFETY_ID);
+        if (existingSafety && !options.overwriteSafetyConfirmed) {
+          throw new AppError(
+            'RESTORE_SAFETY_OVERWRITE_CONFIRMATION_REQUIRED',
+            '기존 복원 안전 사본이 있습니다. 덮어쓰기 전에 내보내거나 명시적으로 확인해 주세요.',
+          );
+        }
+        await database.restoreSafety.put({
+          id: RESTORE_SAFETY_ID,
+          createdAt: nowIso,
+          backup: safetyResult.value,
+        });
+      } else {
+        if (!options.allowCorruptedCurrentRecovery) {
+          throw new AppError(
+            'CURRENT_DATA_CORRUPTED',
+            `현재 데이터 검증에 실패했습니다. 위험을 확인한 뒤 복구해야 합니다. ${safetyResult.errors.join('\n')}`,
+          );
+        }
+        await database.restoreRecovery.put({
+          id: RESTORE_RECOVERY_ID,
+          createdAt: nowIso,
+          backup: current,
+          validationErrors: safetyResult.errors,
+        });
+        await database.restoreSafety.delete(RESTORE_SAFETY_ID);
       }
-      await database.restoreSafety.put({
-        id: RESTORE_SAFETY_ID,
-        createdAt: nowIso,
-        backup: safetyResult.value,
-      });
+
       await applyBackup(database, backup, activeMonth, result.includesDinnerCalculator);
     },
   );

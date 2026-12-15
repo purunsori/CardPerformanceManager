@@ -124,3 +124,11 @@ export interface RestoreSafetyRecord {
   createdAt: string;
   backup: BackupFile;
 }
+
+/** 검증에 실패한 현재 데이터를 원본 그대로 보관하는 복구용 사본. 운영 테이블로 복원하지 않는다. */
+export interface RestoreRecoveryRecord {
+  id: string;
+  createdAt: string;
+  backup: unknown;
+  validationErrors: string[];
+}

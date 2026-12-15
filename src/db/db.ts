@@ -8,6 +8,7 @@ import type {
   MonthlyCardRecord,
   RecurringCompletionRecord,
   RecurringItemRecord,
+  RestoreRecoveryRecord,
   RestoreSafetyRecord,
 } from '../domain/types';
 
@@ -28,6 +29,7 @@ export class AppDatabase extends Dexie {
   recurringCompletions!: Table<RecurringCompletionRecord, [string, string]>;
   dinnerCalculator!: Table<{ id: string; settings: DinnerSettings }, string>;
   restoreSafety!: Table<RestoreSafetyRecord, string>;
+  restoreRecovery!: Table<RestoreRecoveryRecord, string>;
 
   constructor(name: string = DB_NAME) {
     super(name);
@@ -51,6 +53,8 @@ export class AppDatabase extends Dexie {
     this.version(3).stores({ dinnerCalculator: 'id' });
     // v4: 백업 복원 전 안전 사본을 별도 보관한다. 기존 테이블과 데이터는 유지된다.
     this.version(4).stores({ restoreSafety: 'id' });
+    // v5: 검증 실패한 현재 데이터의 원본 복구 사본을 별도 보관한다.
+    this.version(5).stores({ restoreRecovery: 'id' });
   }
 }
 

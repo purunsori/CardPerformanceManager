@@ -7,11 +7,15 @@ import {
   backupFileName,
   countBackupRecords,
   createBackup,
+  getCurrentBackupValidation,
   getCurrentRecordCounts,
+  getRestoreRecoverySnapshot,
   getRestoreSafetySnapshot,
+  hasRestoreRecoverySnapshot,
   hasRestoreSafetySnapshot,
   MAX_BACKUP_BYTES,
   restoreBackup,
+  serializeRestoreRecoverySnapshot,
   serializeBackup,
   undoLastRestore,
   validateBackup,
@@ -20,7 +24,7 @@ import { createCard, updateCard } from './cardsRepo';
 import { AppDatabase } from './db';
 import { readDinnerSettings, saveDinnerChanges } from './dinnerRepo';
 import { addEntry } from './entriesRepo';
-import { readActiveMonth, writeActiveMonth } from './metaRepo';
+import { readActiveMonth, readLastBackupAt, writeActiveMonth, writeLastBackupAt } from './metaRepo';
 import { ensureMonth, getMonthlyCard, listMonthlyCards } from './monthsRepo';
 import {
   completeRecurringItem,
@@ -318,6 +322,84 @@ describe('백업 왕복 복원', () => {
     expect(await hasRestoreSafetySnapshot(targetDb)).toBe(false);
   });
 
+  it('기존 안전 사본이 있으면 확인 없이 덮어쓰지 않고 취소 시 모두 유지한다', async () => {
+    await seed(targetDb);
+    const before = await normalize(targetDb);
+    await seed(sourceDb);
+    const backup = await createBackup(sourceDb, now);
+    await restoreBackup(backup, targetDb, now);
+    const firstSafety = await getRestoreSafetySnapshot(targetDb);
+    const afterFirst = await normalize(targetDb);
+
+    await expect(restoreBackup(backup, targetDb, now)).rejects.toMatchObject({
+      code: 'RESTORE_SAFETY_OVERWRITE_CONFIRMATION_REQUIRED',
+    });
+    expect(await normalize(targetDb)).toEqual(afterFirst);
+    expect(await getRestoreSafetySnapshot(targetDb)).toEqual(firstSafety);
+
+    await restoreBackup(backup, targetDb, now, { overwriteSafetyConfirmed: true });
+    expect(await normalize(targetDb)).toEqual(afterFirst);
+    expect(await hasRestoreSafetySnapshot(targetDb)).toBe(true);
+    expect(before).not.toEqual(afterFirst);
+  });
+
+  it('손상된 현재 데이터는 명시 확인 후 원본 사본을 남기고 정상 백업으로 복구한다', async () => {
+    await seed(targetDb);
+    const cards = await targetDb.cards.toArray();
+    const corruptedCard = cards[0]!;
+    await targetDb.cards.put({ ...corruptedCard, target: 1_000_000_000 });
+    const before = await normalize(targetDb);
+    expect((await getCurrentBackupValidation(targetDb)).ok).toBe(false);
+
+    await seed(sourceDb);
+    const backup = await createBackup(sourceDb, now);
+    await expect(restoreBackup(backup, targetDb, now)).rejects.toMatchObject({
+      code: 'CURRENT_DATA_CORRUPTED',
+    });
+    expect(await normalize(targetDb)).toEqual(before);
+    expect(await hasRestoreRecoverySnapshot(targetDb)).toBe(false);
+
+    await restoreBackup(backup, targetDb, now, { allowCorruptedCurrentRecovery: true });
+    expect(await normalize(targetDb)).toEqual(await normalize(sourceDb));
+    expect(await hasRestoreSafetySnapshot(targetDb)).toBe(false);
+    const recovery = await getRestoreRecoverySnapshot(targetDb);
+    expect(recovery?.validationErrors.join(' ')).toContain('목표 실적');
+    expect(serializeRestoreRecoverySnapshot(recovery!)).toContain('1000000000');
+    expect((await getCurrentBackupValidation(targetDb)).ok).toBe(true);
+  });
+
+  it('손상 데이터 원본 사본 저장에 실패하면 복구를 중단한다', async () => {
+    await seed(targetDb);
+    const card = (await targetDb.cards.toArray())[0]!;
+    await targetDb.cards.put({ ...card, target: 0 });
+    const before = await normalize(targetDb);
+    await seed(sourceDb);
+    const backup = await createBackup(sourceDb, now);
+    vi.spyOn(targetDb.restoreRecovery, 'put').mockRejectedValueOnce(new Error('원본 사본 저장 실패'));
+
+    await expect(
+      restoreBackup(backup, targetDb, now, { allowCorruptedCurrentRecovery: true }),
+    ).rejects.toThrow('원본 사본 저장 실패');
+    expect(await normalize(targetDb)).toEqual(before);
+  });
+
+  it('복원과 되돌리기는 현재 기기의 마지막 백업 이력을 덮어쓰지 않는다', async () => {
+    await seed(targetDb);
+    const deviceBackupAt = new Date('2026-12-14T03:00:00.000Z');
+    await writeLastBackupAt(deviceBackupAt, targetDb);
+
+    await seed(sourceDb);
+    const backup = clone(await createBackup(sourceDb, now));
+    backup.data.meta.push({ key: 'lastBackupAt', value: '2020-01-01T00:00:00.000Z' });
+    await restoreBackup(backup, targetDb, now);
+    expect(await readLastBackupAt(targetDb)).toBe(deviceBackupAt.toISOString());
+
+    const newer = new Date('2026-12-15T04:00:00.000Z');
+    await writeLastBackupAt(newer, targetDb);
+    await undoLastRestore(targetDb, now);
+    expect(await readLastBackupAt(targetDb)).toBe(newer.toISOString());
+  });
+
   it('v3 백업은 계산기 입력값을 복원하고 v1·v2 백업은 기존 입력값을 보존한다', async () => {
     await seed(sourceDb);
     const saved = {
@@ -334,12 +416,12 @@ describe('백업 왕복 복원', () => {
       const legacy = clone(backup);
       delete (legacy.data as Partial<BackupFile['data']>).dinnerCalculator;
       legacy.version = version;
-      await restoreBackup(legacy, targetDb, now);
+      await restoreBackup(legacy, targetDb, now, { overwriteSafetyConfirmed: true });
       expect(await readDinnerSettings(targetDb)).toEqual(saved);
     }
 
     const resetBackup = { ...backup, data: { ...backup.data, dinnerCalculator: DEFAULT_DINNER_SETTINGS } };
-    await restoreBackup(resetBackup, targetDb, now);
+    await restoreBackup(resetBackup, targetDb, now, { overwriteSafetyConfirmed: true });
     expect(await readDinnerSettings(targetDb)).toEqual(DEFAULT_DINNER_SETTINGS);
   });
 
@@ -594,6 +676,20 @@ describe('백업 검증', () => {
     const badName = clone(backup);
     badName.data.cards[0]!.name = ' ';
     expect(validateBackup(badName).ok).toBe(false);
+  });
+
+  it('월별 카드 archivedAt는 ISO 문자열과 null만 허용한다', async () => {
+    const backup = await validBackup();
+    for (const archivedAt of [123, {}, [], '2026-13-40', 'not-a-date', '']) {
+      const broken = clone(backup);
+      (broken.data.monthlyCards[0] as { archivedAt: unknown }).archivedAt = archivedAt;
+      expect(validateBackup(broken).ok).toBe(false);
+    }
+    for (const archivedAt of [null, undefined, '2026-12-15T03:00:00.000Z']) {
+      const valid = clone(backup);
+      (valid.data.monthlyCards[0] as { archivedAt: unknown }).archivedAt = archivedAt;
+      expect(validateBackup(valid).ok).toBe(true);
+    }
   });
 
   it('중복 id/월/내역을 거부한다', async () => {

@@ -15,6 +15,7 @@ export interface CardSummary {
   /** 목표를 넘긴 금액(다른 카드와 상쇄하지 않음) */
   excess: number;
   archived: boolean;
+  archivedAt: string | null;
   completed: boolean;
   /** 0~100, 표시용 */
   progress: number;
@@ -61,6 +62,7 @@ export function summarizeCard(
     balance,
     excess,
     archived: snapshot.archivedAt != null,
+    archivedAt: snapshot.archivedAt ?? null,
     completed: cumulative >= snapshot.target,
     progress,
     entryCount: amounts.length,

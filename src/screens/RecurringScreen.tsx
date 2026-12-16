@@ -47,6 +47,8 @@ type ItemFormState =
   | { mode: 'create' }
   | { mode: 'edit'; item: RecurringItemRecord };
 
+type StatusFilter = 'all' | 'incomplete' | 'completed';
+
 /**
  * 정기 결제 항목 관리 화면.
  * 항목 자체는 모든 달에 공통이며, 완료 상태와 사용 내역은 선택한 월에만 반영된다.
@@ -57,8 +59,14 @@ export function RecurringScreen() {
   const requested = searchParams.get('month');
   const month = requested && isValidMonthKey(requested) ? requested : activeMonth;
   const cardFilter = searchParams.get('cardId') || null;
-  const incompleteOnly = searchParams.get('incomplete') === '1';
-  const filterActive = Boolean(cardFilter || incompleteOnly);
+  const statusParam = searchParams.get('status');
+  const statusFilter: StatusFilter =
+    statusParam === 'completed'
+      ? 'completed'
+      : statusParam === 'incomplete' || searchParams.get('incomplete') === '1'
+        ? 'incomplete'
+        : 'all';
+  const filterActive = Boolean(cardFilter || statusFilter !== 'all');
 
   const [items, setItems] = useState<RecurringItemRecord[]>([]);
   const [completions, setCompletions] = useState<RecurringCompletionRecord[]>([]);
@@ -137,38 +145,74 @@ export function RecurringScreen() {
     return keys.sort(compareMonths);
   }, [months, month]);
 
+  const filterCardOptions = useMemo(() => {
+    const options = snapshots.map((snapshot) => ({
+      id: snapshot.cardId,
+      name: snapshot.name,
+    }));
+    if (cardFilter && !options.some((option) => option.id === cardFilter)) {
+      options.push({
+        id: cardFilter,
+        name:
+          cardById.get(cardFilter)?.name ??
+          snapshotByCardId.get(cardFilter)?.name ??
+          '선택한 카드',
+      });
+    }
+    return options;
+  }, [snapshots, cardFilter, cardById, snapshotByCardId]);
+
   const visibleItems = useMemo(
     () =>
-      items.filter(
-        (item) =>
-          (!cardFilter || item.cardId === cardFilter) &&
-          (!incompleteOnly || !completionByItem.has(item.id)),
+      items.filter((item) => {
+        if (cardFilter && item.cardId !== cardFilter) return false;
+        const completed = completionByItem.has(item.id);
+        if (statusFilter === 'incomplete') return !completed;
+        if (statusFilter === 'completed') return completed;
+        return true;
+      }),
+    [items, cardFilter, statusFilter, completionByItem],
+  );
+  // 월별 전체 요약은 필터와 무관하게 이 달 전체 항목·완료를 기준으로 계산한다.
+  const totalScheduledSum = useMemo(() => safeSum(items.map((item) => item.amount)), [items]);
+  const totalCompletedSum = useMemo(
+    () => safeSum(completions.map((item) => item.amount)),
+    [completions],
+  );
+  // 필터 결과 합계: 미완료는 예정 금액, 완료는 실제 결제금액을 합산한다.
+  const filterResultSum = useMemo(
+    () =>
+      safeSum(
+        visibleItems.map((item) => completionByItem.get(item.id)?.amount ?? item.amount),
       ),
-    [items, cardFilter, incompleteOnly, completionByItem],
+    [visibleItems, completionByItem],
   );
-  const visibleCompletions = useMemo(() => {
-    if (!filterActive) return completions;
-    const visibleIds = new Set(visibleItems.map((item) => item.id));
-    return completions.filter((completion) => visibleIds.has(completion.itemId));
-  }, [completions, visibleItems, filterActive]);
-  const scheduledSum = useMemo(() => safeSum(visibleItems.map((item) => item.amount)), [visibleItems]);
-  const completedSum = useMemo(
-    () => safeSum(visibleCompletions.map((item) => item.amount)),
-    [visibleCompletions],
-  );
-  const filteredCardName = cardFilter
-    ? (cardById.get(cardFilter)?.name ?? snapshotByCardId.get(cardFilter)?.name ?? '선택한 카드')
-    : null;
+
+  const buildFilterParams = (nextMonth: string | null, nextCardId: string | null, nextStatus: StatusFilter) => {
+    const params = new URLSearchParams();
+    if (nextMonth && nextMonth !== activeMonth) params.set('month', nextMonth);
+    if (nextCardId) params.set('cardId', nextCardId);
+    if (nextStatus !== 'all') params.set('status', nextStatus);
+    return params;
+  };
 
   const clearFilter = () => {
-    if (month && month !== activeMonth) setSearchParams({ month });
-    else setSearchParams({});
+    setSearchParams(buildFilterParams(month, null, 'all'));
+    setFeedback(null);
+  };
+
+  const handleCardFilterChange = (nextCardId: string) => {
+    setSearchParams(buildFilterParams(month, nextCardId || null, statusFilter));
+    setFeedback(null);
+  };
+
+  const handleStatusFilterChange = (nextStatus: StatusFilter) => {
+    setSearchParams(buildFilterParams(month, cardFilter, nextStatus));
     setFeedback(null);
   };
 
   const goToMonth = (target: string) => {
-    if (target === activeMonth) setSearchParams({});
-    else setSearchParams({ month: target });
+    setSearchParams(buildFilterParams(target, cardFilter, statusFilter));
     setFeedback(null);
     setFormState(null);
     setCompletingItem(null);
@@ -324,22 +368,6 @@ export function RecurringScreen() {
 
         {showContent && month ? (
           <>
-            {filterActive ? (
-              <div className="panel flex items-center justify-between gap-2" role="status">
-                <p className="min-w-0 text-sm font-semibold">
-                  {filteredCardName ? `${filteredCardName} · ` : ''}
-                  미완료 항목만 보기 · {visibleItems.length}건 ·{' '}
-                  {scheduledSum.ok ? formatWon(scheduledSum.value) : '계산 불가'}
-                </p>
-                <button
-                  type="button"
-                  className="btn-secondary shrink-0 px-3 text-xs"
-                  onClick={clearFilter}
-                >
-                  필터 해제
-                </button>
-              </div>
-            ) : null}
             <section aria-label="정기 결제 요약" className="panel">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold">이 달의 정기 결제</h2>
@@ -351,25 +379,100 @@ export function RecurringScreen() {
                 <div className="rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60">
                   <dt className="hint">전체 예정 금액</dt>
                   <dd className="tabular mt-1 text-base font-bold">
-                    {scheduledSum.ok ? formatWon(scheduledSum.value) : '계산 불가'}
+                    {totalScheduledSum.ok ? formatWon(totalScheduledSum.value) : '계산 불가'}
                   </dd>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60">
                   <dt className="hint">완료 금액</dt>
                   <dd className="tabular mt-1 text-base font-bold text-indigo-600 dark:text-indigo-400">
-                    {completedSum.ok ? formatWon(completedSum.value) : '계산 불가'}
+                    {totalCompletedSum.ok ? formatWon(totalCompletedSum.value) : '계산 불가'}
                   </dd>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-2 text-center dark:bg-slate-950/60">
                   <dt className="hint">완료 항목</dt>
                   <dd className="tabular mt-1 text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                    {visibleCompletions.length}개
+                    {completions.length}개
                   </dd>
                 </div>
               </dl>
               <p className="hint mt-2">
-                등록 항목 {visibleItems.length}개 · 이 달 완료 {visibleCompletions.length}개
+                등록 항목 {items.length}개 · 이 달 완료 {completions.length}개
               </p>
+            </section>
+
+            <section aria-labelledby="recurring-filter-heading" className="panel">
+              <div className="flex items-center justify-between gap-2">
+                <h2 id="recurring-filter-heading" className="text-sm font-bold">
+                  필터
+                </h2>
+                <button
+                  type="button"
+                  className="btn-secondary min-h-11 shrink-0 px-3 text-xs"
+                  onClick={clearFilter}
+                >
+                  초기화
+                </button>
+              </div>
+              <label htmlFor="recurring-card-filter" className="label mt-3 block">
+                카드
+              </label>
+              <select
+                id="recurring-card-filter"
+                className="field-input mt-1 min-h-11"
+                value={cardFilter ?? ''}
+                onChange={(event) => handleCardFilterChange(event.target.value)}
+              >
+                <option value="">전체 카드</option>
+                {filterCardOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.name}
+                  </option>
+                ))}
+              </select>
+              <span id="recurring-status-filter-label" className="label mt-3 block">
+                완료 상태
+              </span>
+              <div
+                role="group"
+                aria-labelledby="recurring-status-filter-label"
+                className="mt-1 grid grid-cols-3 gap-1.5"
+              >
+                {(
+                  [
+                    { value: 'all', label: '전체' },
+                    { value: 'incomplete', label: '미완료' },
+                    { value: 'completed', label: '완료' },
+                  ] as const
+                ).map((option) => {
+                  const selected = statusFilter === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={`min-h-11 px-2 text-xs ${selected ? 'btn-primary' : 'btn-secondary'}`}
+                      aria-pressed={selected}
+                      onClick={() => handleStatusFilterChange(option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div
+                className="mt-3 flex items-center justify-between gap-2 border-t border-slate-200 pt-3 dark:border-slate-800"
+                role="status"
+              >
+                <p className="text-sm font-semibold">
+                  조회 결과{' '}
+                  <span className="tabular font-bold">{visibleItems.length}건</span>
+                </p>
+                <p className="text-sm font-semibold">
+                  합계{' '}
+                  <span className="tabular font-bold">
+                    {filterResultSum.ok ? formatWon(filterResultSum.value) : '계산 불가'}
+                  </span>
+                </p>
+              </div>
             </section>
 
             <section aria-labelledby="recurring-items-heading" className="space-y-3">
@@ -404,19 +507,14 @@ export function RecurringScreen() {
                 <div className="panel text-center">
                   <p className="text-sm font-semibold">
                     {filterActive
-                      ? '조건에 맞는 미완료 정기 결제 항목이 없습니다'
+                      ? '조건에 맞는 정기 결제 항목이 없습니다'
                       : '등록된 정기 결제 항목이 없습니다'}
                   </p>
                   <p className="hint mt-1">
                     {filterActive
-                      ? '필터를 해제하면 전체 목록을 볼 수 있습니다.'
+                      ? '필터를 초기화하면 전체 목록을 볼 수 있습니다.'
                       : '매달 반복되는 카드 결제를 항목으로 등록하면 이 달의 완료 여부를 관리할 수 있습니다.'}
                   </p>
-                  {filterActive ? (
-                    <button type="button" className="btn-secondary mt-3 px-3 text-xs" onClick={clearFilter}>
-                      필터 해제
-                    </button>
-                  ) : null}
                 </div>
               ) : (
                 <ul className="space-y-3">

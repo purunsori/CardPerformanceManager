@@ -107,8 +107,8 @@ describe('정기 결제 항목 화면', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
     expect(await screen.findByText('택시비')).toBeInTheDocument();
-    expect(screen.getByText('KB국민카드')).toBeInTheDocument();
-    expect(screen.getByText('미완료')).toBeInTheDocument();
+    expect(screen.getAllByText('KB국민카드').length).toBeGreaterThan(0);
+    expect(screen.getByText('미완료', { selector: '.badge' })).toBeInTheDocument();
 
     const summary = screen.getByRole('region', { name: '정기 결제 요약' });
     await waitFor(() => {
@@ -354,7 +354,7 @@ describe('정기 결제 항목 화면', () => {
       expect(screen.getByLabelText('기준 월')).toHaveValue(current);
     });
     expect(await screen.findByRole('button', { name: '택시비 완료' })).toBeEnabled();
-    expect(screen.getByText('미완료')).toBeInTheDocument();
+    expect(screen.getByText('미완료', { selector: '.badge' })).toBeInTheDocument();
     const currentSummary = screen.getByRole('region', { name: '정기 결제 요약' });
     expect(within(currentSummary).getByText('0개')).toBeInTheDocument();
 
@@ -368,6 +368,109 @@ describe('정기 결제 항목 화면', () => {
     expect(within(completedSummary).getByText('1개')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '택시비 완료 취소' })).toBeInTheDocument();
     expect(screen.getByText('예정 금액 80,000원 · 실제 결제금액 기준')).toBeInTheDocument();
+  });
+
+  it('카드·완료 상태 필터를 조합해 조회 결과와 합계를 갱신하고 전체 요약은 유지한다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [
+        { name: '알파 카드', target: 1_000_000 },
+        { name: '베타 카드', target: 1_000_000 },
+        { name: '빈 카드', target: 1_000_000 },
+      ],
+    });
+    const [alpha, beta, empty] = seeded.cards;
+    if (!alpha || !beta || !empty) throw new Error('카드 시드 실패');
+    const taxi = await createRecurringItem({ cardId: alpha.id, name: '택시비', amount: 50_000 });
+    const phone = await createRecurringItem({ cardId: alpha.id, name: '통신비', amount: 80_000 });
+    await createRecurringItem({ cardId: beta.id, name: '정기비', amount: 30_000 });
+    const sub = await createRecurringItem({ cardId: beta.id, name: '구독료', amount: 20_000 });
+    await completeRecurringItem({ month: current, itemId: phone.id, amount: 75_000 });
+    await completeRecurringItem({ month: current, itemId: sub.id, amount: 18_000 });
+
+    const user = userEvent.setup();
+    renderApp(`/recurring?month=${current}&cardId=${alpha.id}&status=incomplete`);
+    await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' });
+    const summary = await screen.findByRole('region', { name: '정기 결제 요약' });
+    const filterRegion = screen.getByRole('region', { name: '필터' });
+    const cardSelect = within(filterRegion).getByLabelText('카드');
+    const expectSummary = (completed: string, count: string) => {
+      expect(summary).toHaveTextContent('전체 예정 금액180,000원');
+      expect(summary).toHaveTextContent(`완료 금액${completed}`);
+      expect(summary).toHaveTextContent(`완료 항목${count}`);
+      expect(summary).toHaveTextContent('등록 항목 4개');
+    };
+    const expectResult = (count: number, sum: string) => {
+      expect(filterRegion).toHaveTextContent(`조회 결과 ${count}건`);
+      expect(filterRegion).toHaveTextContent(`합계 ${sum}`);
+    };
+
+    // 초기 진입: 해당 카드 + 미완료, 합계는 메인 화면 예정 금액과 일치한다.
+    expect(await screen.findByText('택시비')).toBeInTheDocument();
+    expect(cardSelect).toHaveValue(alpha.id);
+    expect(within(filterRegion).getByRole('button', { name: '미완료' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expectResult(1, '50,000원');
+    expectSummary('93,000원', '2개');
+    expect(screen.queryByText('통신비')).not.toBeInTheDocument();
+    expect(screen.queryByText('정기비')).not.toBeInTheDocument();
+
+    // 미완료 항목을 완료하면 필터 결과에서 사라지고 전체 요약이 즉시 갱신된다.
+    await user.click(screen.getByRole('button', { name: '택시비 완료' }));
+    const completeDialog = await screen.findByRole('dialog', { name: '정기 결제 완료 처리' });
+    await user.click(within(completeDialog).getByRole('button', { name: '완료 처리' }));
+    expect(
+      await screen.findByText(`${monthLabel(current)} 택시비 50,000원 완료 처리했습니다.`),
+    ).toBeInTheDocument();
+    await waitFor(() => expectResult(0, '0원'));
+    expectSummary('143,000원', '3개');
+    expect(screen.getByText('조건에 맞는 정기 결제 항목이 없습니다')).toBeInTheDocument();
+
+    // 완료 상태만 바꾸면 실제 결제금액 기준으로 합산한다.
+    await user.click(within(filterRegion).getByRole('button', { name: '완료' }));
+    expect(await screen.findByText('택시비')).toBeInTheDocument();
+    expect(screen.getByText('통신비')).toBeInTheDocument();
+    expectResult(2, '125,000원');
+    expectSummary('143,000원', '3개');
+
+    // 카드만 바꾸고 상태를 유지한다.
+    await user.selectOptions(cardSelect, beta.id);
+    expect(await screen.findByText('구독료')).toBeInTheDocument();
+    expect(screen.queryByText('택시비')).not.toBeInTheDocument();
+    expectResult(1, '18,000원');
+
+    // 전체 카드 + 완료 상태
+    await user.selectOptions(cardSelect, '');
+    await waitFor(() => expectResult(3, '143,000원'));
+    expect(screen.queryByText('정기비')).not.toBeInTheDocument();
+
+    // 베타 카드 + 미완료 상태 조합
+    await user.selectOptions(cardSelect, beta.id);
+    await user.click(within(filterRegion).getByRole('button', { name: '미완료' }));
+    await waitFor(() => expectResult(1, '30,000원'));
+    expect(await screen.findByText('정기비')).toBeInTheDocument();
+    expect(screen.queryByText('구독료')).not.toBeInTheDocument();
+    expectSummary('143,000원', '3개');
+
+    // 초기화하면 전체 카드·전체 상태로 돌아오고 합계는 예정/실제 금액 혼합 기준이다.
+    await user.click(within(filterRegion).getByRole('button', { name: '초기화' }));
+    await waitFor(() => expectResult(4, '173,000원'));
+    expect(cardSelect).toHaveValue('');
+    expect(within(filterRegion).getByRole('button', { name: '전체' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByText('통신비')).toBeInTheDocument();
+    expect(screen.getByText('구독료')).toBeInTheDocument();
+
+    // 항목이 없는 카드: 0건 · 0원
+    await user.selectOptions(cardSelect, empty.id);
+    await waitFor(() => expectResult(0, '0원'));
+    expect(screen.getByText('조건에 맞는 정기 결제 항목이 없습니다')).toBeInTheDocument();
+    expectSummary('143,000원', '3개');
+    expect(taxi.name).toBe('택시비');
   });
 
   it('보관된 카드의 항목은 완료할 수 없고 안내를 표시한다', async () => {
@@ -481,7 +584,7 @@ describe('정기 결제 항목 화면', () => {
     renderApp('/recurring');
     await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' });
     expect(await screen.findByRole('button', { name: '택시비 완료' })).toBeEnabled();
-    expect(screen.getByText('미완료')).toBeInTheDocument();
+    expect(screen.getByText('미완료', { selector: '.badge' })).toBeInTheDocument();
     const recurringSummary = screen.getByRole('region', { name: '정기 결제 요약' });
     expect(within(recurringSummary).getByText('0개')).toBeInTheDocument();
   });

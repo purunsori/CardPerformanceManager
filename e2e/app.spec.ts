@@ -396,8 +396,15 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
   await expect(scheduledText.locator('svg')).toHaveCount(1);
   await scheduledText.click();
   await expect(page.getByRole('heading', { level: 1, name: '정기 결제 항목' })).toBeVisible();
-  await expect(page.getByText(/미완료 항목만 보기 · 1건 · 80,000원/)).toBeVisible();
-  await page.getByRole('button', { name: '필터 해제' }).click();
+  const filterRegion = page.getByRole('region', { name: '필터' });
+  await expect(filterRegion).toContainText('조회 결과 1건');
+  await expect(filterRegion).toContainText('합계 80,000원');
+  await expect(filterRegion.getByLabel('카드')).toHaveValue(/.+/);
+  await expect(filterRegion.getByRole('button', { name: '미완료' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('region', { name: '정기 결제 요약' })).toContainText('전체 예정 금액');
+  await filterRegion.getByRole('button', { name: '초기화' }).click();
+  await expect(filterRegion.getByLabel('카드')).toHaveValue('');
+  await expect(filterRegion.getByRole('button', { name: '전체' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: '택시비 완료' })).toBeEnabled();
 
   // 완료 확인 모달에서 대상 월/카드/금액을 확인하고 실제 금액으로 수정한다.
@@ -417,6 +424,18 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
   await expect(recurringSummary).toContainText('80,000원');
   await expect(recurringSummary).toContainText('75,000원');
   await expect(recurringSummary).toContainText('1개');
+  const filterRegionAfterComplete = page.getByRole('region', { name: '필터' });
+  await expect(filterRegionAfterComplete).toContainText('조회 결과 1건');
+  await expect(filterRegionAfterComplete).toContainText('합계 75,000원');
+  await filterRegionAfterComplete.getByRole('button', { name: '완료', exact: true }).click();
+  await expect(filterRegionAfterComplete).toContainText('조회 결과 1건');
+  await expect(filterRegionAfterComplete).toContainText('합계 75,000원');
+  await filterRegionAfterComplete.getByRole('button', { name: '미완료' }).click();
+  await expect(filterRegionAfterComplete).toContainText('조회 결과 0건');
+  await expect(filterRegionAfterComplete).toContainText('합계 0원');
+  await expect(recurringSummary).toContainText('전체 예정 금액');
+  await expect(recurringSummary).toContainText('80,000원');
+  await filterRegionAfterComplete.getByRole('button', { name: '초기화' }).click();
   await expect(page.getByText('예정 금액 80,000원 · 실제 결제금액 기준')).toBeVisible();
 
   // 새로고침 후에도 항목과 월별 완료 상태가 유지된다.
@@ -445,7 +464,52 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
   await cancelDialog.getByRole('button', { name: '완료 취소' }).click();
   await expect(page.getByText('완료 처리를 취소하고 연결된 사용 내역을 삭제했습니다.')).toBeVisible();
   await expect(page.getByRole('button', { name: '택시비 완료' })).toBeEnabled();
-  await expect(page.getByText('미완료')).toBeVisible();
+  await expect(page.locator('span.badge').filter({ hasText: '미완료' })).toBeVisible();
+});
+
+test('정기결제 필터 영역은 24개 모바일 조합에서 잘리지 않는다', async ({ page }) => {
+  await createCard(page, '필터 카드', '100000');
+  await page.goto('./#/recurring');
+  await page.getByRole('button', { name: '항목 추가' }).click();
+  const addDialog = page.getByRole('dialog', { name: '정기 결제 항목 추가' });
+  await addDialog.getByLabel('결제 항목명').fill('필터 택시비');
+  await addDialog.getByLabel('예정 결제금액').fill('50000');
+  await addDialog.getByRole('button', { name: '추가' }).click();
+  await expect(page.getByText('정기 결제 항목을 추가했습니다.')).toBeVisible();
+
+  for (const theme of ['라이트', '다크'] as const) {
+    for (const [size] of [['기본 100%'], ['크게 115%'], ['매우 크게 130%']] as const) {
+      for (const width of [320, 360, 390, 412]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('./#/settings');
+        await page.getByRole('radio', { name: theme, exact: true }).check();
+        await page.getByRole('radio', { name: size, exact: true }).check();
+        await page.goto('./#/recurring');
+        const filterRegion = page.getByRole('region', { name: '필터' });
+        await expect(filterRegion).toBeVisible();
+        await expect(filterRegion).toContainText('조회 결과 1건');
+        await expect(filterRegion).toContainText('합계 50,000원');
+        await expect(page.getByRole('region', { name: '정기 결제 요약' })).toBeVisible();
+        const layout = await filterRegion.evaluate((root) => {
+          const rects = [...root.querySelectorAll('select, button')].map((element) => {
+            const rect = element.getBoundingClientRect();
+            return { left: rect.left, right: rect.right, height: rect.height };
+          });
+          return {
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
+            rects,
+          };
+        });
+        expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth + 1);
+        for (const rect of layout.rects) {
+          expect(rect.left).toBeGreaterThanOrEqual(-1);
+          expect(rect.right).toBeLessThanOrEqual(width + 1);
+          expect(rect.height).toBeGreaterThanOrEqual(44);
+        }
+      }
+    }
+  }
 });
 
 test('카드 할인율을 소수점 한 자리로 등록·수정하고 메인과 상세에 표시한다', async ({ page }) => {

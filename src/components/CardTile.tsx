@@ -32,7 +32,7 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
     } catch {
       // 저장소를 사용할 수 없으면 스크롤 복원만 생략한다.
     }
-    navigate(`/recurring?month=${month}&cardId=${card.cardId}&incomplete=1`);
+    navigate(`/recurring?month=${month}&cardId=${card.cardId}&status=incomplete`);
   };
 
   return (

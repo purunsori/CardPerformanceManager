@@ -219,7 +219,7 @@ describe('메인 화면', () => {
     expect(within(tile).queryByText(/예정 [0-9,]+원/)).not.toBeInTheDocument();
   });
 
-  it('예정 금액을 누르면 해당 카드의 미완료 정기 결제만 표시하고 해제할 수 있다', async () => {
+  it('예정 금액을 누르면 해당 카드의 미완료 정기 결제만 표시하고 초기화할 수 있다', async () => {
     const seeded = await seedMonth({
       month: current,
       cards: [
@@ -244,15 +244,32 @@ describe('메인 화면', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/첫째 카드 · 미완료 항목만 보기 · 1건 · 50,000원/)).toBeInTheDocument();
+    const filterRegion = screen.getByRole('region', { name: '필터' });
+    expect(within(filterRegion).getByLabelText('카드')).toHaveValue(first.id);
+    expect(within(filterRegion).getByRole('button', { name: '미완료' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(filterRegion).toHaveTextContent('조회 결과 1건');
+    expect(filterRegion).toHaveTextContent('합계 50,000원');
+    // 월별 전체 요약은 필터와 무관하게 전체 항목을 기준으로 유지된다.
+    const summary = screen.getByRole('region', { name: '정기 결제 요약' });
+    expect(summary).toHaveTextContent('전체 예정 금액120,000원');
+    expect(summary).toHaveTextContent('완료 금액30,000원');
     expect(screen.getByText('택시비')).toBeInTheDocument();
     expect(screen.queryByText('통신비')).not.toBeInTheDocument();
     expect(screen.queryByText('정기비')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '필터 해제' }));
+    await user.click(within(filterRegion).getByRole('button', { name: '초기화' }));
     expect(await screen.findByText('통신비')).toBeInTheDocument();
     expect(screen.getByText('정기비')).toBeInTheDocument();
-    expect(screen.queryByText(/미완료 항목만 보기/)).not.toBeInTheDocument();
+    expect(within(filterRegion).getByLabelText('카드')).toHaveValue('');
+    expect(within(filterRegion).getByRole('button', { name: '전체' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(filterRegion).toHaveTextContent('조회 결과 3건');
+    expect(filterRegion).toHaveTextContent('합계 120,000원');
   });
 
   it('카드가 없으면 빈 상태 안내와 카드 추가 버튼을 보여준다', async () => {

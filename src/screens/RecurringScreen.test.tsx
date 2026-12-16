@@ -230,7 +230,7 @@ describe('정기 결제 항목 화면', () => {
     ).toBeInTheDocument();
     const itemSection = screen.getByRole('region', { name: '정기 결제 항목 목록' });
     expect(within(itemSection).getByText('택시비')).toBeInTheDocument();
-    expect(within(itemSection).getByText('75,000원')).toBeInTheDocument();
+    expect(within(within(itemSection).getByRole('listitem')).getByText('75,000원')).toBeInTheDocument();
     expect(within(itemSection).getByText('완료')).toBeInTheDocument();
     expect(within(itemSection).getByRole('button', { name: '택시비 완료 취소' })).toBeInTheDocument();
     expect(within(itemSection).getByRole('button', { name: '택시비2 수정' })).toBeInTheDocument();
@@ -392,8 +392,7 @@ describe('정기 결제 항목 화면', () => {
     renderApp(`/recurring?month=${current}&cardId=${alpha.id}&status=incomplete`);
     await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' });
     const summary = await screen.findByRole('region', { name: '정기 결제 요약' });
-    const filterRegion = screen.getByRole('region', { name: '필터' });
-    const cardSelect = within(filterRegion).getByLabelText('카드');
+    const listSection = screen.getByRole('region', { name: '정기 결제 항목 목록' });
     const expectSummary = (completed: string, count: string) => {
       expect(summary).toHaveTextContent('전체 예정 금액180,000원');
       expect(summary).toHaveTextContent(`완료 금액${completed}`);
@@ -401,9 +400,19 @@ describe('정기 결제 항목 화면', () => {
       expect(summary).toHaveTextContent('등록 항목 4개');
     };
     const expectResult = (count: number, sum: string) => {
-      expect(filterRegion).toHaveTextContent(`조회 결과 ${count}건`);
-      expect(filterRegion).toHaveTextContent(`합계 ${sum}`);
+      expect(listSection).toHaveTextContent(`조회 결과 ${count}건 / 합계 ${sum}`);
     };
+
+    // 최초 진입 시 필터는 접혀 있고, 적용 조건은 제목 아래에 표시된다.
+    expect(screen.queryByRole('region', { name: '필터' })).not.toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: '필터 펼치기' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveClass('text-indigo-600');
+    expect(within(listSection).getByText('알파 카드 · 미완료')).toBeInTheDocument();
+
+    await user.click(toggle);
+    const filterRegion = screen.getByRole('region', { name: '필터' });
+    const cardSelect = within(filterRegion).getByLabelText('카드');
 
     // 초기 진입: 해당 카드 + 미완료, 합계는 메인 화면 예정 금액과 일치한다.
     expect(await screen.findByText('택시비')).toBeInTheDocument();
@@ -470,6 +479,21 @@ describe('정기 결제 항목 화면', () => {
     await waitFor(() => expectResult(0, '0원'));
     expect(screen.getByText('조건에 맞는 정기 결제 항목이 없습니다')).toBeInTheDocument();
     expectSummary('143,000원', '3개');
+
+    // 접어도 선택 조건과 결과 한 줄은 유지되고, 다시 펼치면 같은 조건이 보인다.
+    await user.click(within(filterRegion).getByRole('button', { name: '접기' }));
+    expect(screen.queryByRole('region', { name: '필터' })).not.toBeInTheDocument();
+    expect(within(listSection).getByText('빈 카드 · 전체')).toBeInTheDocument();
+    expectResult(0, '0원');
+    await user.click(screen.getByRole('button', { name: '필터 펼치기' }));
+    const reopened = screen.getByRole('region', { name: '필터' });
+    expect(within(reopened).getByLabelText('카드')).toHaveValue(empty.id);
+
+    // 제목 아래 필터 해제로 전체 카드·전체 상태로 복원한다.
+    await user.click(within(listSection).getByRole('button', { name: '필터 해제' }));
+    await waitFor(() => expectResult(4, '173,000원'));
+    expect(within(reopened).getByLabelText('카드')).toHaveValue('');
+    expect(screen.getByRole('button', { name: '필터 접기' })).not.toHaveClass('text-indigo-600');
     expect(taxi.name).toBe('택시비');
   });
 

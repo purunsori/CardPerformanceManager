@@ -396,16 +396,28 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
   await expect(scheduledText.locator('svg')).toHaveCount(1);
   await scheduledText.click();
   await expect(page.getByRole('heading', { level: 1, name: '정기 결제 항목' })).toBeVisible();
+  const listSection = page.getByRole('region', { name: '정기 결제 항목 목록' });
+  await expect(page.getByRole('region', { name: '필터' })).toHaveCount(0);
+  await expect(listSection).toContainText('정기 카드 · 미완료');
+  await expect(listSection).toContainText('조회 결과 1건 / 합계 80,000원');
+  const filterToggle = page.getByRole('button', { name: '필터 펼치기' });
+  await expect(filterToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(filterToggle).toHaveClass(/text-indigo-600/);
+  const toggleBox = await filterToggle.boundingBox();
+  expect(toggleBox?.width).toBeGreaterThanOrEqual(44);
+  expect(toggleBox?.height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByRole('region', { name: '정기 결제 요약' })).toContainText('전체 예정 금액');
+  await filterToggle.click();
   const filterRegion = page.getByRole('region', { name: '필터' });
-  await expect(filterRegion).toContainText('조회 결과 1건');
-  await expect(filterRegion).toContainText('합계 80,000원');
   await expect(filterRegion.getByLabel('카드')).toHaveValue(/.+/);
   await expect(filterRegion.getByRole('button', { name: '미완료' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('region', { name: '정기 결제 요약' })).toContainText('전체 예정 금액');
-  await filterRegion.getByRole('button', { name: '초기화' }).click();
-  await expect(filterRegion.getByLabel('카드')).toHaveValue('');
-  await expect(filterRegion.getByRole('button', { name: '전체' })).toHaveAttribute('aria-pressed', 'true');
+  await filterRegion.getByRole('button', { name: '접기' }).click();
+  await expect(page.getByRole('region', { name: '필터' })).toHaveCount(0);
+  await expect(listSection).toContainText('정기 카드 · 미완료');
+  await listSection.getByRole('button', { name: '필터 해제' }).click();
+  await expect(listSection).toContainText('조회 결과 1건 / 합계 80,000원');
   await expect(page.getByRole('button', { name: '택시비 완료' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '필터 펼치기' })).not.toHaveClass(/text-indigo-600/);
 
   // 완료 확인 모달에서 대상 월/카드/금액을 확인하고 실제 금액으로 수정한다.
   await page.getByRole('button', { name: '택시비 완료' }).click();
@@ -424,15 +436,13 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
   await expect(recurringSummary).toContainText('80,000원');
   await expect(recurringSummary).toContainText('75,000원');
   await expect(recurringSummary).toContainText('1개');
+  await expect(listSection).toContainText('조회 결과 1건 / 합계 75,000원');
+  await page.getByRole('button', { name: '필터 펼치기' }).click();
   const filterRegionAfterComplete = page.getByRole('region', { name: '필터' });
-  await expect(filterRegionAfterComplete).toContainText('조회 결과 1건');
-  await expect(filterRegionAfterComplete).toContainText('합계 75,000원');
   await filterRegionAfterComplete.getByRole('button', { name: '완료', exact: true }).click();
-  await expect(filterRegionAfterComplete).toContainText('조회 결과 1건');
-  await expect(filterRegionAfterComplete).toContainText('합계 75,000원');
+  await expect(listSection).toContainText('조회 결과 1건 / 합계 75,000원');
   await filterRegionAfterComplete.getByRole('button', { name: '미완료' }).click();
-  await expect(filterRegionAfterComplete).toContainText('조회 결과 0건');
-  await expect(filterRegionAfterComplete).toContainText('합계 0원');
+  await expect(listSection).toContainText('조회 결과 0건 / 합계 0원');
   await expect(recurringSummary).toContainText('전체 예정 금액');
   await expect(recurringSummary).toContainText('80,000원');
   await filterRegionAfterComplete.getByRole('button', { name: '초기화' }).click();
@@ -485,11 +495,20 @@ test('정기결제 필터 영역은 24개 모바일 조합에서 잘리지 않�
         await page.getByRole('radio', { name: theme, exact: true }).check();
         await page.getByRole('radio', { name: size, exact: true }).check();
         await page.goto('./#/recurring');
+        await expect(page.getByRole('region', { name: '필터' })).toHaveCount(0);
+        const listSection = page.getByRole('region', { name: '정기 결제 항목 목록' });
+        await expect(listSection).toContainText('조회 결과 1건 / 합계 50,000원');
+        await expect(page.getByRole('region', { name: '정기 결제 요약' })).toBeVisible();
+        const toggle = page.getByRole('button', { name: '필터 펼치기' });
+        const toggleBox = await toggle.boundingBox();
+        expect(toggleBox).not.toBeNull();
+        expect(toggleBox!.width).toBeGreaterThanOrEqual(44);
+        expect(toggleBox!.height).toBeGreaterThanOrEqual(44);
+        expect(toggleBox!.x).toBeGreaterThanOrEqual(0);
+        expect(toggleBox!.x + toggleBox!.width).toBeLessThanOrEqual(width + 1);
+        await toggle.click();
         const filterRegion = page.getByRole('region', { name: '필터' });
         await expect(filterRegion).toBeVisible();
-        await expect(filterRegion).toContainText('조회 결과 1건');
-        await expect(filterRegion).toContainText('합계 50,000원');
-        await expect(page.getByRole('region', { name: '정기 결제 요약' })).toBeVisible();
         const layout = await filterRegion.evaluate((root) => {
           const rects = [...root.querySelectorAll('select, button')].map((element) => {
             const rect = element.getBoundingClientRect();

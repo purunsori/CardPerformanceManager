@@ -73,6 +73,14 @@ export function CalculatorIcon({ className }: IconProps) {
   );
 }
 
+export function FunnelIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>
+      <path d="M4 4h16l-6.2 7.2v5.6L10 19v-7.8L4 4z" />
+    </svg>
+  );
+}
+
 export function PlusIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>

@@ -219,7 +219,7 @@ describe('메인 화면', () => {
     expect(within(tile).queryByText(/예정 [0-9,]+원/)).not.toBeInTheDocument();
   });
 
-  it('예정 금액을 누르면 해당 카드의 미완료 정기 결제만 표시하고 초기화할 수 있다', async () => {
+  it('예정 금액을 누르면 해당 카드의 미완료 정기 결제만 표시하고 해제할 수 있다', async () => {
     const seeded = await seedMonth({
       month: current,
       cards: [
@@ -244,14 +244,14 @@ describe('메인 화면', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' }),
     ).toBeInTheDocument();
-    const filterRegion = screen.getByRole('region', { name: '필터' });
-    expect(within(filterRegion).getByLabelText('카드')).toHaveValue(first.id);
-    expect(within(filterRegion).getByRole('button', { name: '미완료' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(filterRegion).toHaveTextContent('조회 결과 1건');
-    expect(filterRegion).toHaveTextContent('합계 50,000원');
+    // 자동 필터가 적용되지만 필터 영역은 접혀 있고, 조건·결과는 제목 아래에 표시된다.
+    const listSection = screen.getByRole('region', { name: '정기 결제 항목 목록' });
+    expect(screen.queryByRole('region', { name: '필터' })).not.toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: '필터 펼치기' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveClass('text-indigo-600');
+    expect(within(listSection).getByText('첫째 카드 · 미완료')).toBeInTheDocument();
+    expect(listSection).toHaveTextContent('조회 결과 1건 / 합계 50,000원');
     // 월별 전체 요약은 필터와 무관하게 전체 항목을 기준으로 유지된다.
     const summary = screen.getByRole('region', { name: '정기 결제 요약' });
     expect(summary).toHaveTextContent('전체 예정 금액120,000원');
@@ -260,16 +260,38 @@ describe('메인 화면', () => {
     expect(screen.queryByText('통신비')).not.toBeInTheDocument();
     expect(screen.queryByText('정기비')).not.toBeInTheDocument();
 
-    await user.click(within(filterRegion).getByRole('button', { name: '초기화' }));
-    expect(await screen.findByText('통신비')).toBeInTheDocument();
-    expect(screen.getByText('정기비')).toBeInTheDocument();
-    expect(within(filterRegion).getByLabelText('카드')).toHaveValue('');
-    expect(within(filterRegion).getByRole('button', { name: '전체' })).toHaveAttribute(
+    // 펼치면 자동 적용된 카드·미완료 조건을 확인할 수 있다.
+    await user.click(toggle);
+    const filterRegion = screen.getByRole('region', { name: '필터' });
+    expect(within(filterRegion).getByLabelText('카드')).toHaveValue(first.id);
+    expect(within(filterRegion).getByRole('button', { name: '미완료' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
-    expect(filterRegion).toHaveTextContent('조회 결과 3건');
-    expect(filterRegion).toHaveTextContent('합계 120,000원');
+
+    // 접어도 조건은 유지된다.
+    await user.click(within(filterRegion).getByRole('button', { name: '접기' }));
+    expect(screen.queryByRole('region', { name: '필터' })).not.toBeInTheDocument();
+    expect(within(listSection).getByText('첫째 카드 · 미완료')).toBeInTheDocument();
+    expect(screen.queryByText('통신비')).not.toBeInTheDocument();
+
+    // 제목 아래 필터 해제로 전체 카드·전체 상태로 복원한다.
+    await user.click(within(listSection).getByRole('button', { name: '필터 해제' }));
+    expect(await screen.findByText('통신비')).toBeInTheDocument();
+    expect(screen.getByText('정기비')).toBeInTheDocument();
+    expect(within(listSection).queryByText('첫째 카드 · 미완료')).not.toBeInTheDocument();
+    expect(listSection).toHaveTextContent('조회 결과 3건 / 합계 120,000원');
+    expect(screen.getByRole('button', { name: '필터 펼치기' })).not.toHaveClass('text-indigo-600');
+
+    await user.click(screen.getByRole('button', { name: '필터 펼치기' }));
+    const reopened = screen.getByRole('region', { name: '필터' });
+    expect(within(reopened).getByLabelText('카드')).toHaveValue('');
+    expect(within(reopened).getByRole('button', { name: '전체' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user.click(within(reopened).getByRole('button', { name: '초기화' }));
+    expect(within(reopened).getByLabelText('카드')).toHaveValue('');
   });
 
   it('카드가 없으면 빈 상태 안내와 카드 추가 버튼을 보여준다', async () => {

@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
   ChevronDownIcon,
   ChevronUpIcon,
+  FunnelIcon,
   PencilIcon,
   PlusIcon,
   TrashIcon,
@@ -78,6 +79,7 @@ export function RecurringScreen() {
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(
     null,
   );
+  const [filterOpen, setFilterOpen] = useState(false);
 
   const [formState, setFormState] = useState<ItemFormState | null>(null);
   const [completingItem, setCompletingItem] = useState<RecurringItemRecord | null>(null);
@@ -187,6 +189,13 @@ export function RecurringScreen() {
       ),
     [visibleItems, completionByItem],
   );
+  const activeFilterText = `${
+    cardFilter
+      ? (snapshotByCardId.get(cardFilter)?.name ??
+        cardById.get(cardFilter)?.name ??
+        '선택한 카드')
+      : '전체 카드'
+  } · ${statusFilter === 'incomplete' ? '미완료' : statusFilter === 'completed' ? '완료' : '전체'}`;
 
   const buildFilterParams = (nextMonth: string | null, nextCardId: string | null, nextStatus: StatusFilter) => {
     const params = new URLSearchParams();
@@ -400,89 +409,28 @@ export function RecurringScreen() {
               </p>
             </section>
 
-            <section aria-labelledby="recurring-filter-heading" className="panel">
-              <div className="flex items-center justify-between gap-2">
-                <h2 id="recurring-filter-heading" className="text-sm font-bold">
-                  필터
-                </h2>
+            <section aria-labelledby="recurring-items-heading" className="space-y-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <h2 id="recurring-items-heading" className="text-sm font-bold">
+                      정기 결제 항목 목록
+                    </h2>
+                    <p className="hint mt-0.5">{monthLabel(month)} 기준</p>
+                  </div>
                 <button
                   type="button"
-                  className="btn-secondary min-h-11 shrink-0 px-3 text-xs"
-                  onClick={clearFilter}
+                  className={`btn-ghost min-h-11 min-w-11 shrink-0 px-2 ${
+                    filterActive
+                      ? 'text-indigo-600 dark:text-indigo-300'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                  aria-label={filterOpen ? '필터 접기' : '필터 펼치기'}
+                  aria-expanded={filterOpen}
+                  onClick={() => setFilterOpen((open) => !open)}
                 >
-                  초기화
+                  <FunnelIcon className="h-5 w-5" />
                 </button>
-              </div>
-              <label htmlFor="recurring-card-filter" className="label mt-3 block">
-                카드
-              </label>
-              <select
-                id="recurring-card-filter"
-                className="field-input mt-1 min-h-11"
-                value={cardFilter ?? ''}
-                onChange={(event) => handleCardFilterChange(event.target.value)}
-              >
-                <option value="">전체 카드</option>
-                {filterCardOptions.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.name}
-                  </option>
-                ))}
-              </select>
-              <span id="recurring-status-filter-label" className="label mt-3 block">
-                완료 상태
-              </span>
-              <div
-                role="group"
-                aria-labelledby="recurring-status-filter-label"
-                className="mt-1 grid grid-cols-3 gap-1.5"
-              >
-                {(
-                  [
-                    { value: 'all', label: '전체' },
-                    { value: 'incomplete', label: '미완료' },
-                    { value: 'completed', label: '완료' },
-                  ] as const
-                ).map((option) => {
-                  const selected = statusFilter === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      className={`min-h-11 px-2 text-xs ${selected ? 'btn-primary' : 'btn-secondary'}`}
-                      aria-pressed={selected}
-                      onClick={() => handleStatusFilterChange(option.value)}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <div
-                className="mt-3 flex items-center justify-between gap-2 border-t border-slate-200 pt-3 dark:border-slate-800"
-                role="status"
-              >
-                <p className="text-sm font-semibold">
-                  조회 결과{' '}
-                  <span className="tabular font-bold">{visibleItems.length}건</span>
-                </p>
-                <p className="text-sm font-semibold">
-                  합계{' '}
-                  <span className="tabular font-bold">
-                    {filterResultSum.ok ? formatWon(filterResultSum.value) : '계산 불가'}
-                  </span>
-                </p>
-              </div>
-            </section>
-
-            <section aria-labelledby="recurring-items-heading" className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 id="recurring-items-heading" className="text-sm font-bold">
-                    정기 결제 항목 목록
-                  </h2>
-                  <p className="hint mt-0.5">{monthLabel(month)} 기준</p>
-                </div>
                 <button
                   type="button"
                   className="btn-primary shrink-0 px-3"
@@ -494,8 +442,102 @@ export function RecurringScreen() {
                 >
                   <PlusIcon />
                   항목 추가
-                </button>
+                  </button>
+                </div>
+                {filterActive ? (
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <p className="min-w-0 truncate text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                      {activeFilterText}
+                    </p>
+                    <button
+                      type="button"
+                      className="btn-ghost -my-2 shrink-0 px-2 text-xs text-indigo-700 dark:text-indigo-300"
+                      onClick={clearFilter}
+                    >
+                      필터 해제
+                    </button>
+                  </div>
+                ) : null}
+                <p className="mt-1 text-sm font-semibold" role="status">
+                  조회 결과 <span className="tabular font-bold">{visibleItems.length}건</span>
+                  {' / '}합계{' '}
+                  <span className="tabular font-bold">
+                    {filterResultSum.ok ? formatWon(filterResultSum.value) : '계산 불가'}
+                  </span>
+                </p>
               </div>
+
+              {filterOpen ? (
+                <section aria-labelledby="recurring-filter-heading" className="panel">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 id="recurring-filter-heading" className="text-sm font-bold">
+                      필터
+                    </h3>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="btn-secondary min-h-11 px-3 text-xs"
+                        onClick={clearFilter}
+                      >
+                        초기화
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost min-h-11 px-2 text-xs"
+                        onClick={() => setFilterOpen(false)}
+                      >
+                        <ChevronUpIcon className="h-4 w-4" />
+                        접기
+                      </button>
+                    </div>
+                  </div>
+                  <label htmlFor="recurring-card-filter" className="label mt-3 block">
+                    카드
+                  </label>
+                  <select
+                    id="recurring-card-filter"
+                    className="field-input mt-1 min-h-11"
+                    value={cardFilter ?? ''}
+                    onChange={(event) => handleCardFilterChange(event.target.value)}
+                  >
+                    <option value="">전체 카드</option>
+                    {filterCardOptions.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span id="recurring-status-filter-label" className="label mt-3 block">
+                    완료 상태
+                  </span>
+                  <div
+                    role="group"
+                    aria-labelledby="recurring-status-filter-label"
+                    className="mt-1 grid grid-cols-3 gap-1.5"
+                  >
+                    {(
+                      [
+                        { value: 'all', label: '전체' },
+                        { value: 'incomplete', label: '미완료' },
+                        { value: 'completed', label: '완료' },
+                      ] as const
+                    ).map((option) => {
+                      const selected = statusFilter === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          className={`min-h-11 px-2 text-xs ${selected ? 'btn-primary' : 'btn-secondary'}`}
+                          aria-pressed={selected}
+                          onClick={() => handleStatusFilterChange(option.value)}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ) : null}
 
               {activeCards.length === 0 ? (
                 <p className="hint">
@@ -512,7 +554,7 @@ export function RecurringScreen() {
                   </p>
                   <p className="hint mt-1">
                     {filterActive
-                      ? '필터를 초기화하면 전체 목록을 볼 수 있습니다.'
+                      ? '필터를 해제하면 전체 목록을 볼 수 있습니다.'
                       : '매달 반복되는 카드 결제를 항목으로 등록하면 이 달의 완료 여부를 관리할 수 있습니다.'}
                   </p>
                 </div>

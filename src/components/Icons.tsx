@@ -98,6 +98,25 @@ export function TrashIcon({ className }: IconProps) {
   );
 }
 
+export function InfoCircleIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5" />
+      <circle cx="12" cy="8" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function CheckCircleIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8.5 12.5l2.5 2.5 4.5-5" />
+    </svg>
+  );
+}
+
 export function SunIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>

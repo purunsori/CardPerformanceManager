@@ -16,6 +16,8 @@ export interface CardSummary {
   excess: number;
   archived: boolean;
   archivedAt: string | null;
+  /** 해당 월 미완료 정기 결제 항목의 예정 금액 합계 */
+  scheduledAmount: number;
   completed: boolean;
   /** 0~100, 표시용 */
   progress: number;
@@ -45,6 +47,7 @@ export function summarizeCard(
     'cardId' | 'name' | 'rate' | 'target' | 'category' | 'sortOrder' | 'archivedAt'
   >,
   amounts: readonly number[],
+  scheduledAmount = 0,
 ): CardSummary {
   const cumulative = sumAmounts(amounts);
   const excess = Math.max(0, cumulative - snapshot.target);
@@ -63,6 +66,7 @@ export function summarizeCard(
     excess,
     archived: snapshot.archivedAt != null,
     archivedAt: snapshot.archivedAt ?? null,
+    scheduledAmount,
     completed: cumulative >= snapshot.target,
     progress,
     entryCount: amounts.length,
@@ -88,6 +92,7 @@ export function computeTotals(cards: readonly CardSummary[]): Totals {
 export function buildMonthSummary(
   snapshots: readonly MonthlyCardRecord[],
   entries: readonly EntryRecord[],
+  scheduledAmountsByCard?: ReadonlyMap<string, number>,
 ): MonthSummary {
   const amountsByCard = new Map<string, number[]>();
   for (const entry of entries) {
@@ -99,7 +104,13 @@ export function buildMonthSummary(
   const sorted = [...snapshots].sort(
     (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ko'),
   );
-  const cards = sorted.map((snapshot) => summarizeCard(snapshot, amountsByCard.get(snapshot.cardId) ?? []));
+  const cards = sorted.map((snapshot) =>
+    summarizeCard(
+      snapshot,
+      amountsByCard.get(snapshot.cardId) ?? [],
+      scheduledAmountsByCard?.get(snapshot.cardId) ?? 0,
+    ),
+  );
 
   return {
     cards,

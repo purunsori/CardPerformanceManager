@@ -387,6 +387,15 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
   await expect(page.getByText('정기 결제 항목을 추가했습니다.')).toBeVisible();
   await expect(page.getByText('택시비')).toBeVisible();
 
+  // 메인 카드 타일에는 미완료 예정 금액이 잔액보다 적어 빨간색으로 표시된다.
+  await page.goto('./');
+  const scheduledTile = page.getByRole('link', { name: '정기 카드 상세 보기' });
+  const scheduledText = scheduledTile.getByText('예정 80,000원', { exact: true });
+  await expect(scheduledText).toBeVisible();
+  await expect(scheduledText).toHaveClass(/text-red-700/);
+  await expect(scheduledText.locator('svg')).toHaveCount(1);
+  await page.goto('./#/recurring');
+
   // 완료 확인 모달에서 대상 월/카드/금액을 확인하고 실제 금액으로 수정한다.
   await page.getByRole('button', { name: '택시비 완료' }).click();
   const completeDialog = page.getByRole('dialog', { name: '정기 결제 완료 처리' });
@@ -414,6 +423,8 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
   // 메인 집계와 카드 상세 사용 내역에 반영된다.
   await page.goto('./');
   await expect(page.getByRole('region', { name: '전체 실적 요약' }).getByText('75,000', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '정기 카드 상세 보기' }).getByText('예정 80,000원', { exact: true }))
+    .toHaveCount(0);
   await page.getByRole('link', { name: '정기 카드 상세 보기' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '정기 카드' })).toBeVisible();
   const entries = page.getByRole('region', { name: '사용 내역' });

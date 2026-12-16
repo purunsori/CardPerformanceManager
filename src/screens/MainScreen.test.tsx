@@ -3,6 +3,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { db } from '../db/db';
 import { writeActiveMonth } from '../db/metaRepo';
+import { completeRecurringItem, createRecurringItem } from '../db/recurringRepo';
 import { ensureMonth } from '../db/monthsRepo';
 import { addMonths, monthLabel, seoulMonthKey } from '../domain/month';
 import { resetAppDatabase, seedMonth } from '../test/fixtures';
@@ -154,6 +155,68 @@ describe('메인 화면', () => {
 
     expect(screen.getByRole('region', { name: '필수 분류 요약' })).toHaveClass('bg-[#DBEAFE]', 'border-l-blue-700');
     expect(screen.getByRole('region', { name: '선택 분류 요약' })).toHaveClass('bg-orange-100', 'border-l-orange-700');
+  });
+
+  it('미완료 예정 금액이 잔액보다 적으면 빨간색으로 표시한다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '예정 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 20_000 }],
+    });
+    const card = seeded.cards[0]!;
+    await createRecurringItem({ cardId: card.id, name: '택시비', amount: 50_000 });
+
+    renderApp('/');
+    const tile = await screen.findByRole('link', { name: '예정 카드 상세 보기' });
+    const scheduled = within(tile).getByText('예정 50,000원');
+    expect(scheduled).toHaveClass('text-red-700');
+    expect(scheduled.querySelector('svg')).not.toBeNull();
+  });
+
+  it('예정 금액이 잔액과 같으면 초록색으로 표시한다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '예정 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 20_000 }],
+    });
+    const card = seeded.cards[0]!;
+    await createRecurringItem({ cardId: card.id, name: '택시비', amount: 80_000 });
+
+    renderApp('/');
+    const tile = await screen.findByRole('link', { name: '예정 카드 상세 보기' });
+    const scheduled = within(tile).getByText('예정 80,000원');
+    expect(scheduled).toHaveClass('text-green-800');
+    expect(scheduled.querySelector('svg')).not.toBeNull();
+  });
+
+  it('목표를 달성하면 예정 금액을 회색으로 아이콘 없이 표시한다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '예정 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 100_000 }],
+    });
+    const card = seeded.cards[0]!;
+    await createRecurringItem({ cardId: card.id, name: '택시비', amount: 50_000 });
+
+    renderApp('/');
+    const tile = await screen.findByRole('link', { name: '예정 카드 상세 보기' });
+    const scheduled = within(tile).getByText('예정 50,000원');
+    expect(scheduled).toHaveClass('text-slate-600');
+    expect(scheduled.querySelector('svg')).toBeNull();
+  });
+
+  it('정기 결제를 완료하면 예정 금액 표시가 사라진다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '예정 카드', target: 100_000 }],
+    });
+    const card = seeded.cards[0]!;
+    const item = await createRecurringItem({ cardId: card.id, name: '택시비', amount: 80_000 });
+    await completeRecurringItem({ month: current, itemId: item.id, amount: 80_000 });
+
+    renderApp('/');
+    const tile = await screen.findByRole('link', { name: '예정 카드 상세 보기' });
+    expect(within(tile).queryByText(/예정 [0-9,]+원/)).not.toBeInTheDocument();
   });
 
   it('카드가 없으면 빈 상태 안내와 카드 추가 버튼을 보여준다', async () => {

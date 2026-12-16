@@ -4,12 +4,26 @@ import { progressPercent } from '../domain/calculations';
 import { formatWon } from '../domain/money';
 import { CATEGORY_LABELS } from '../domain/types';
 import { archivedCardNotice, CATEGORY_THEME, COMPLETED_BADGE } from '../lib/categoryTheme';
-import { ChevronRightIcon } from './Icons';
+import { CheckCircleIcon, ChevronRightIcon, InfoCircleIcon } from './Icons';
 import { ProgressBar } from './ProgressBar';
 
 export function CardTile({ card, month }: { card: CardSummary; month: string }) {
   const theme = CATEGORY_THEME[card.category];
   const archivedNotice = card.archived ? archivedCardNotice(month, card.archivedAt) : null;
+  const scheduledState =
+    card.scheduledAmount <= 0
+      ? null
+      : card.completed
+        ? 'completed'
+        : card.scheduledAmount < card.balance
+          ? 'short'
+          : 'enough';
+  const scheduledClass =
+    scheduledState === 'short'
+      ? 'text-red-700 dark:text-red-300'
+      : scheduledState === 'enough'
+        ? 'text-green-800 dark:text-green-300'
+        : 'text-slate-600 dark:text-slate-300';
 
   return (
     <Link
@@ -24,6 +38,16 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
       <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <span className={`badge px-1.5 ${theme.badge}`}>{CATEGORY_LABELS[card.category]} 카드</span>
         <p className="hint">할인율 {card.rate}% · 내역 {card.entryCount}건</p>
+        {scheduledState ? (
+          <span className={`ml-auto inline-flex items-center gap-1 whitespace-nowrap text-xs font-bold ${scheduledClass}`}>
+            {scheduledState === 'short' ? (
+              <InfoCircleIcon className="h-4 w-4 shrink-0" />
+            ) : scheduledState === 'enough' ? (
+              <CheckCircleIcon className="h-4 w-4 shrink-0" />
+            ) : null}
+            예정 {formatWon(card.scheduledAmount)}
+          </span>
+        ) : null}
         {archivedNotice ? (
           <span className="badge bg-white/80 text-slate-800 dark:bg-slate-950/70 dark:text-slate-100">
             {archivedNotice}

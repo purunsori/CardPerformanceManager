@@ -205,23 +205,24 @@ export function RecurringScreen() {
     return params;
   };
 
+  // 필터·조회 월 변경은 화면 내부 상태이므로 브라우저 이력을 쌓지 않는다.
   const clearFilter = () => {
-    setSearchParams(buildFilterParams(month, null, 'all'));
+    setSearchParams(buildFilterParams(month, null, 'all'), { replace: true });
     setFeedback(null);
   };
 
   const handleCardFilterChange = (nextCardId: string) => {
-    setSearchParams(buildFilterParams(month, nextCardId || null, statusFilter));
+    setSearchParams(buildFilterParams(month, nextCardId || null, statusFilter), { replace: true });
     setFeedback(null);
   };
 
   const handleStatusFilterChange = (nextStatus: StatusFilter) => {
-    setSearchParams(buildFilterParams(month, cardFilter, nextStatus));
+    setSearchParams(buildFilterParams(month, cardFilter, nextStatus), { replace: true });
     setFeedback(null);
   };
 
   const goToMonth = (target: string) => {
-    setSearchParams(buildFilterParams(target, cardFilter, statusFilter));
+    setSearchParams(buildFilterParams(target, cardFilter, statusFilter), { replace: true });
     setFeedback(null);
     setFormState(null);
     setCompletingItem(null);
@@ -341,6 +342,7 @@ export function RecurringScreen() {
         title="정기 결제 항목"
         subtitle={month ? monthLabel(month) : undefined}
         fallbackTo="/"
+        returnTo={month && month !== activeMonth ? `/?month=${month}` : '/'}
       />
 
       <main id="main" tabIndex={-1} className="flex-1 space-y-4 px-4 pt-4">

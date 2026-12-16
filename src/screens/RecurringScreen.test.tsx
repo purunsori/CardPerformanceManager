@@ -497,6 +497,49 @@ describe('정기 결제 항목 화면', () => {
     expect(taxi.name).toBe('택시비');
   });
 
+  it('필터를 여러 번 변경하고 펼치고 접은 뒤에도 뒤로 가기로 메인 화면으로 이동한다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [
+        { name: '알파 카드', target: 1_000_000 },
+        { name: '베타 카드', target: 1_000_000 },
+      ],
+    });
+    const [alpha, beta] = seeded.cards;
+    if (!alpha || !beta) throw new Error('카드 시드 실패');
+    await createRecurringItem({ cardId: alpha.id, name: '택시비', amount: 50_000 });
+    await createRecurringItem({ cardId: beta.id, name: '통신비', amount: 30_000 });
+
+    const user = userEvent.setup();
+    renderApp(`/recurring?month=${current}`);
+    await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' });
+
+    await user.click(await screen.findByRole('button', { name: '필터 펼치기' }));
+    const filterRegion = screen.getByRole('region', { name: '필터' });
+    const cardSelect = within(filterRegion).getByLabelText('카드');
+    for (let i = 0; i < 3; i += 1) {
+      await user.selectOptions(cardSelect, beta.id);
+      await user.click(within(filterRegion).getByRole('button', { name: '미완료' }));
+      await user.selectOptions(cardSelect, alpha.id);
+      await user.click(within(filterRegion).getByRole('button', { name: '완료' }));
+      await user.click(within(filterRegion).getByRole('button', { name: '초기화' }));
+    }
+    await user.click(within(filterRegion).getByRole('button', { name: '접기' }));
+    await user.click(screen.getByRole('button', { name: '필터 펼치기' }));
+    const reopenedRegion = screen.getByRole('region', { name: '필터' });
+    await user.click(within(reopenedRegion).getByRole('button', { name: '미완료' }));
+    await user.click(within(reopenedRegion).getByRole('button', { name: '접기' }));
+    await user.click(
+      within(screen.getByRole('region', { name: '정기 결제 항목 목록' })).getByRole('button', {
+        name: '필터 해제',
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: '뒤로 가기' }));
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(monthLabel(current));
+    expect(screen.getByRole('link', { name: '알파 카드 상세 보기' })).toBeInTheDocument();
+  });
+
   it('보관된 카드의 항목은 완료할 수 없고 안내를 표시한다', async () => {
     const { card } = await seedRecurring();
     await archiveCard(card.id);

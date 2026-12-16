@@ -184,6 +184,14 @@ export function MainScreen() {
             <Link
               to={month ? `/recurring?month=${month}` : '/recurring'}
               className="btn-secondary w-full justify-between"
+              onClick={() => {
+                if (!month) return;
+                try {
+                  window.sessionStorage.setItem(`cpm.main-scroll:${month}`, String(window.scrollY));
+                } catch {
+                  // 저장소를 사용할 수 없으면 스크롤 복원만 생략한다.
+                }
+              }}
             >
               <span className="flex items-center gap-2">
                 <RepeatIcon />

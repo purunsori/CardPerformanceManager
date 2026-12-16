@@ -56,6 +56,23 @@ export function MainScreen() {
     };
   }, [ready, refreshToken]);
 
+  useEffect(() => {
+    if (!data || !month) return;
+    const key = `cpm.main-scroll:${month}`;
+    let saved: string | null = null;
+    try {
+      saved = window.sessionStorage.getItem(key);
+      if (saved) window.sessionStorage.removeItem(key);
+    } catch {
+      return;
+    }
+    if (!saved) return;
+    const y = Number(saved);
+    if (Number.isFinite(y) && y > 0) {
+      window.requestAnimationFrame(() => window.scrollTo(0, y));
+    }
+  }, [data, month]);
+
   const monthIndex = month ? months.findIndex((item) => item.month === month) : -1;
   const previousMonth = monthIndex > 0 ? months[monthIndex - 1]?.month ?? null : null;
   const nextMonth =

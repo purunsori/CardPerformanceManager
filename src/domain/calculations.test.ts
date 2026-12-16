@@ -157,6 +157,20 @@ describe('buildMonthSummary', () => {
   });
 });
 
+describe('buildMonthSummary scheduledAmount', () => {
+  it('카드별 미완료 예정 금액 합계를 반영하고 없으면 0이다', () => {
+    const summary = buildMonthSummary(
+      [snapshot({ cardId: 'a', target: 100_000 }), snapshot({ cardId: 'b', target: 100_000 })],
+      [],
+      new Map([['a', 80_000]]),
+    );
+    expect(summary.cards[0]).toMatchObject({ scheduledAmount: 80_000 });
+    expect(summary.cards[1]).toMatchObject({ scheduledAmount: 0 });
+    expect(buildMonthSummary([snapshot({ cardId: 'a', target: 100_000 })], []).cards[0])
+      .toMatchObject({ scheduledAmount: 0 });
+  });
+});
+
 describe('computeTotals / progressPercent', () => {
   it('전체 진행률은 목표 대비 사용 금액으로 계산하고 100%로 제한한다', () => {
     const cards = [

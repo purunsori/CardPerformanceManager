@@ -73,6 +73,14 @@ export function CalculatorIcon({ className }: IconProps) {
   );
 }
 
+export function FunnelIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>
+      <path d="M4 4h16l-6.2 7.2v5.6L10 19v-7.8L4 4z" />
+    </svg>
+  );
+}
+
 export function PlusIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>
@@ -94,6 +102,25 @@ export function TrashIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>
       <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" />
+    </svg>
+  );
+}
+
+export function InfoCircleIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5" />
+      <circle cx="12" cy="8" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function CheckCircleIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" className={base(className)} aria-hidden="true" {...STROKE}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8.5 12.5l2.5 2.5 4.5-5" />
     </svg>
   );
 }

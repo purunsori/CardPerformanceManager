@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { listAllCards } from '../db/cardsRepo';
 import { listMonthEntries } from '../db/entriesRepo';
 import { listMonthlyCards } from '../db/monthsRepo';
+import { listMonthCompletions, listRecurringItems } from '../db/recurringRepo';
 import { buildMonthSummary, type MonthSummary } from '../domain/calculations';
 import { toErrorMessage } from '../domain/errors';
 import type { EntryRecord, MonthlyCardRecord } from '../domain/types';
@@ -33,11 +34,22 @@ export function useMonthView(month: string | null, refreshToken: number): MonthV
     setState((previous) => ({ ...previous, loading: true, error: null }));
     void (async () => {
       try {
-        const [storedSnapshots, entries, cards] = await Promise.all([
+        const [storedSnapshots, entries, cards, recurringItems, completions] = await Promise.all([
           listMonthlyCards(month),
           listMonthEntries(month),
           listAllCards(),
+          listRecurringItems(),
+          listMonthCompletions(month),
         ]);
+        const completedItemIds = new Set(completions.map((completion) => completion.itemId));
+        const scheduledAmountsByCard = new Map<string, number>();
+        for (const item of recurringItems) {
+          if (completedItemIds.has(item.id)) continue;
+          scheduledAmountsByCard.set(
+            item.cardId,
+            (scheduledAmountsByCard.get(item.cardId) ?? 0) + item.amount,
+          );
+        }
         const cardById = new Map(cards.map((card) => [card.id, card]));
         const snapshots = storedSnapshots.map((snapshot) => ({
           ...snapshot,
@@ -65,7 +77,7 @@ export function useMonthView(month: string | null, refreshToken: number): MonthV
             updatedAt: card.updatedAt,
           });
         }
-        const summary = buildMonthSummary(snapshots, entries);
+        const summary = buildMonthSummary(snapshots, entries, scheduledAmountsByCard);
         if (!cancelled) {
           setState({ loading: false, data: { month, snapshots, entries, summary }, error: null });
         }

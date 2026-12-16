@@ -3,6 +3,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { db } from '../db/db';
 import { writeActiveMonth } from '../db/metaRepo';
+import { completeRecurringItem, createRecurringItem } from '../db/recurringRepo';
 import { ensureMonth } from '../db/monthsRepo';
 import { addMonths, monthLabel, seoulMonthKey } from '../domain/month';
 import { resetAppDatabase, seedMonth } from '../test/fixtures';
@@ -154,6 +155,143 @@ describe('메인 화면', () => {
 
     expect(screen.getByRole('region', { name: '필수 분류 요약' })).toHaveClass('bg-[#DBEAFE]', 'border-l-blue-700');
     expect(screen.getByRole('region', { name: '선택 분류 요약' })).toHaveClass('bg-orange-100', 'border-l-orange-700');
+  });
+
+  it('미완료 예정 금액이 잔액보다 적으면 빨간색으로 표시한다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '예정 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 20_000 }],
+    });
+    const card = seeded.cards[0]!;
+    await createRecurringItem({ cardId: card.id, name: '택시비', amount: 50_000 });
+
+    renderApp('/');
+    const tile = await screen.findByRole('link', { name: '예정 카드 상세 보기' });
+    const scheduled = within(tile).getByText('예정 50,000원');
+    expect(scheduled).toHaveClass('text-red-700');
+    expect(scheduled.querySelector('svg')).not.toBeNull();
+  });
+
+  it('예정 금액이 잔액과 같으면 초록색으로 표시한다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '예정 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 20_000 }],
+    });
+    const card = seeded.cards[0]!;
+    await createRecurringItem({ cardId: card.id, name: '택시비', amount: 80_000 });
+
+    renderApp('/');
+    const tile = await screen.findByRole('link', { name: '예정 카드 상세 보기' });
+    const scheduled = within(tile).getByText('예정 80,000원');
+    expect(scheduled).toHaveClass('text-green-800');
+    expect(scheduled.querySelector('svg')).not.toBeNull();
+  });
+
+  it('목표를 달성하면 예정 금액을 회색으로 아이콘 없이 표시한다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '예정 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 100_000 }],
+    });
+    const card = seeded.cards[0]!;
+    await createRecurringItem({ cardId: card.id, name: '택시비', amount: 50_000 });
+
+    renderApp('/');
+    const tile = await screen.findByRole('link', { name: '예정 카드 상세 보기' });
+    const scheduled = within(tile).getByText('예정 50,000원');
+    expect(scheduled).toHaveClass('text-slate-600');
+    expect(scheduled.querySelector('svg')).toBeNull();
+  });
+
+  it('정기 결제를 완료하면 예정 금액 표시가 사라진다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [{ name: '예정 카드', target: 100_000 }],
+    });
+    const card = seeded.cards[0]!;
+    const item = await createRecurringItem({ cardId: card.id, name: '택시비', amount: 80_000 });
+    await completeRecurringItem({ month: current, itemId: item.id, amount: 80_000 });
+
+    renderApp('/');
+    const tile = await screen.findByRole('link', { name: '예정 카드 상세 보기' });
+    expect(within(tile).queryByText(/예정 [0-9,]+원/)).not.toBeInTheDocument();
+  });
+
+  it('예정 금액을 누르면 해당 카드의 미완료 정기 결제만 표시하고 해제할 수 있다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [
+        { name: '첫째 카드', target: 100_000 },
+        { name: '둘째 카드', target: 100_000 },
+      ],
+      entries: [{ cardIndex: 0, amount: 20_000 }],
+    });
+    const first = seeded.cards[0]!;
+    const second = seeded.cards[1]!;
+    const taxi = await createRecurringItem({ cardId: first.id, name: '택시비', amount: 50_000 });
+    const phone = await createRecurringItem({ cardId: first.id, name: '통신비', amount: 30_000 });
+    await completeRecurringItem({ month: current, itemId: phone.id, amount: 30_000 });
+    await createRecurringItem({ cardId: second.id, name: '정기비', amount: 40_000 });
+    expect(taxi.name).toBe('택시비');
+
+    const user = userEvent.setup();
+    renderApp('/');
+    const tile = await screen.findByRole('link', { name: '첫째 카드 상세 보기' });
+    await user.click(within(tile).getByRole('link', { name: /미완료 정기 결제 예정/ }));
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' }),
+    ).toBeInTheDocument();
+    // 자동 필터가 적용되지만 필터 영역은 접혀 있고, 조건·결과는 제목 아래에 표시된다.
+    const listSection = screen.getByRole('region', { name: '정기 결제 항목 목록' });
+    expect(screen.queryByRole('region', { name: '필터' })).not.toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: '필터 펼치기' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveClass('text-indigo-600');
+    expect(within(listSection).getByText('첫째 카드 · 미완료')).toBeInTheDocument();
+    expect(listSection).toHaveTextContent('조회 결과 1건 / 합계 50,000원');
+    // 월별 전체 요약은 필터와 무관하게 전체 항목을 기준으로 유지된다.
+    const summary = screen.getByRole('region', { name: '정기 결제 요약' });
+    expect(summary).toHaveTextContent('전체 예정 금액120,000원');
+    expect(summary).toHaveTextContent('완료 금액30,000원');
+    expect(screen.getByText('택시비')).toBeInTheDocument();
+    expect(screen.queryByText('통신비')).not.toBeInTheDocument();
+    expect(screen.queryByText('정기비')).not.toBeInTheDocument();
+
+    // 펼치면 자동 적용된 카드·미완료 조건을 확인할 수 있다.
+    await user.click(toggle);
+    const filterRegion = screen.getByRole('region', { name: '필터' });
+    expect(within(filterRegion).getByLabelText('카드')).toHaveValue(first.id);
+    expect(within(filterRegion).getByRole('button', { name: '미완료' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    // 접어도 조건은 유지된다.
+    await user.click(within(filterRegion).getByRole('button', { name: '접기' }));
+    expect(screen.queryByRole('region', { name: '필터' })).not.toBeInTheDocument();
+    expect(within(listSection).getByText('첫째 카드 · 미완료')).toBeInTheDocument();
+    expect(screen.queryByText('통신비')).not.toBeInTheDocument();
+
+    // 제목 아래 필터 해제로 전체 카드·전체 상태로 복원한다.
+    await user.click(within(listSection).getByRole('button', { name: '필터 해제' }));
+    expect(await screen.findByText('통신비')).toBeInTheDocument();
+    expect(screen.getByText('정기비')).toBeInTheDocument();
+    expect(within(listSection).queryByText('첫째 카드 · 미완료')).not.toBeInTheDocument();
+    expect(listSection).toHaveTextContent('조회 결과 3건 / 합계 120,000원');
+    expect(screen.getByRole('button', { name: '필터 펼치기' })).not.toHaveClass('text-indigo-600');
+
+    await user.click(screen.getByRole('button', { name: '필터 펼치기' }));
+    const reopened = screen.getByRole('region', { name: '필터' });
+    expect(within(reopened).getByLabelText('카드')).toHaveValue('');
+    expect(within(reopened).getByRole('button', { name: '전체' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user.click(within(reopened).getByRole('button', { name: '초기화' }));
+    expect(within(reopened).getByLabelText('카드')).toHaveValue('');
   });
 
   it('카드가 없으면 빈 상태 안내와 카드 추가 버튼을 보여준다', async () => {

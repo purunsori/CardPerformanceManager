@@ -394,7 +394,11 @@ test('정기 결제 항목을 등록하고 완료하면 사용 내역과 카드 
   await expect(scheduledText).toBeVisible();
   await expect(scheduledText).toHaveClass(/text-red-700/);
   await expect(scheduledText.locator('svg')).toHaveCount(1);
-  await page.goto('./#/recurring');
+  await scheduledText.click();
+  await expect(page.getByRole('heading', { level: 1, name: '정기 결제 항목' })).toBeVisible();
+  await expect(page.getByText(/미완료 항목만 보기 · 1건 · 80,000원/)).toBeVisible();
+  await page.getByRole('button', { name: '필터 해제' }).click();
+  await expect(page.getByRole('button', { name: '택시비 완료' })).toBeEnabled();
 
   // 완료 확인 모달에서 대상 월/카드/금액을 확인하고 실제 금액으로 수정한다.
   await page.getByRole('button', { name: '택시비 완료' }).click();

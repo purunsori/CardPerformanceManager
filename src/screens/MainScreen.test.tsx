@@ -219,6 +219,42 @@ describe('메인 화면', () => {
     expect(within(tile).queryByText(/예정 [0-9,]+원/)).not.toBeInTheDocument();
   });
 
+  it('예정 금액을 누르면 해당 카드의 미완료 정기 결제만 표시하고 해제할 수 있다', async () => {
+    const seeded = await seedMonth({
+      month: current,
+      cards: [
+        { name: '첫째 카드', target: 100_000 },
+        { name: '둘째 카드', target: 100_000 },
+      ],
+      entries: [{ cardIndex: 0, amount: 20_000 }],
+    });
+    const first = seeded.cards[0]!;
+    const second = seeded.cards[1]!;
+    const taxi = await createRecurringItem({ cardId: first.id, name: '택시비', amount: 50_000 });
+    const phone = await createRecurringItem({ cardId: first.id, name: '통신비', amount: 30_000 });
+    await completeRecurringItem({ month: current, itemId: phone.id, amount: 30_000 });
+    await createRecurringItem({ cardId: second.id, name: '정기비', amount: 40_000 });
+    expect(taxi.name).toBe('택시비');
+
+    const user = userEvent.setup();
+    renderApp('/');
+    const tile = await screen.findByRole('link', { name: '첫째 카드 상세 보기' });
+    await user.click(within(tile).getByRole('link', { name: /미완료 정기 결제 예정/ }));
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/첫째 카드 · 미완료 항목만 보기 · 1건 · 50,000원/)).toBeInTheDocument();
+    expect(screen.getByText('택시비')).toBeInTheDocument();
+    expect(screen.queryByText('통신비')).not.toBeInTheDocument();
+    expect(screen.queryByText('정기비')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '필터 해제' }));
+    expect(await screen.findByText('통신비')).toBeInTheDocument();
+    expect(screen.getByText('정기비')).toBeInTheDocument();
+    expect(screen.queryByText(/미완료 항목만 보기/)).not.toBeInTheDocument();
+  });
+
   it('카드가 없으면 빈 상태 안내와 카드 추가 버튼을 보여준다', async () => {
     renderApp('/');
 

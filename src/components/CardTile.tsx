@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import type { CardSummary } from '../domain/calculations';
 import { progressPercent } from '../domain/calculations';
 import { formatWon } from '../domain/money';
@@ -8,6 +8,7 @@ import { CheckCircleIcon, ChevronRightIcon, InfoCircleIcon } from './Icons';
 import { ProgressBar } from './ProgressBar';
 
 export function CardTile({ card, month }: { card: CardSummary; month: string }) {
+  const navigate = useNavigate();
   const theme = CATEGORY_THEME[card.category];
   const archivedNotice = card.archived ? archivedCardNotice(month, card.archivedAt) : null;
   const scheduledState =
@@ -25,6 +26,15 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
         ? 'text-green-800 dark:text-green-300'
         : 'text-slate-600 dark:text-slate-300';
 
+  const goToRecurring = () => {
+    try {
+      window.sessionStorage.setItem(`cpm.main-scroll:${month}`, String(window.scrollY));
+    } catch {
+      // 저장소를 사용할 수 없으면 스크롤 복원만 생략한다.
+    }
+    navigate(`/recurring?month=${month}&cardId=${card.cardId}&incomplete=1`);
+  };
+
   return (
     <Link
       to={`/cards/${card.cardId}?month=${month}`}
@@ -39,7 +49,24 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
         <span className={`badge px-1.5 ${theme.badge}`}>{CATEGORY_LABELS[card.category]} 카드</span>
         <p className="hint">할인율 {card.rate}% · 내역 {card.entryCount}건</p>
         {scheduledState ? (
-          <span className={`ml-auto inline-flex items-center gap-1 whitespace-nowrap text-xs font-bold ${scheduledClass}`}>
+          <span
+            role="link"
+            tabIndex={0}
+            className={`-my-2.5 ml-auto inline-flex min-h-11 cursor-pointer items-center gap-1 whitespace-nowrap px-1 text-xs font-bold ${scheduledClass}`}
+            aria-label={`${card.name} 미완료 정기 결제 예정 ${formatWon(card.scheduledAmount)} 보기`}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              goToRecurring();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                event.stopPropagation();
+                goToRecurring();
+              }
+            }}
+          >
             {scheduledState === 'short' ? (
               <InfoCircleIcon className="h-4 w-4 shrink-0" />
             ) : scheduledState === 'enough' ? (

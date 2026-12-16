@@ -294,6 +294,39 @@ describe('메인 화면', () => {
     expect(within(reopened).getByLabelText('카드')).toHaveValue('');
   });
 
+  it('과거 월에서 예정 금액으로 진입한 뒤 필터를 변경해도 뒤로 가기로 해당 월 메인에 돌아온다', async () => {
+    const seeded = await seedMonth({
+      month: previous,
+      cards: [{ name: '과거 예정 카드', target: 100_000 }],
+      entries: [{ cardIndex: 0, amount: 20_000 }],
+    });
+    await writeActiveMonth(current, db);
+    await ensureMonth(current, { source: 'auto' }, db);
+    const card = seeded.cards[0]!;
+    await createRecurringItem({ cardId: card.id, name: '택시비', amount: 50_000 });
+
+    const user = userEvent.setup();
+    renderApp(`/?month=${previous}`);
+    const tile = await screen.findByRole('link', { name: '과거 예정 카드 상세 보기' });
+    await user.click(within(tile).getByRole('link', { name: /미완료 정기 결제 예정/ }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(`${monthLabel(previous)} 기준`)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '필터 펼치기' }));
+    const filterRegion = screen.getByRole('region', { name: '필터' });
+    await user.click(within(filterRegion).getByRole('button', { name: '전체' }));
+    await user.click(within(filterRegion).getByRole('button', { name: '완료' }));
+    await user.click(within(filterRegion).getByRole('button', { name: '접기' }));
+
+    await user.click(screen.getByRole('button', { name: '뒤로 가기' }));
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
+      monthLabel(previous),
+    );
+    expect(screen.getByRole('link', { name: '과거 예정 카드 상세 보기' })).toBeInTheDocument();
+  });
+
   it('카드가 없으면 빈 상태 안내와 카드 추가 버튼을 보여준다', async () => {
     renderApp('/');
 

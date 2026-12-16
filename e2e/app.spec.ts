@@ -531,6 +531,101 @@ test('정기결제 필터 영역은 24개 모바일 조합에서 잘리지 않�
   }
 });
 
+test('정기결제 필터를 여러 번 변경한 뒤 뒤로 가기와 상단 화살표로 메인에 한 번에 돌아온다', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await createCard(page, '뒤로 알파 카드', '100000');
+  await createCard(page, '뒤로 베타 카드', '100000');
+  await page.getByRole('textbox', { name: '사용금액' }).fill('20000');
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('20,000원 추가 완료')).toBeVisible();
+
+  await page.goto('./#/recurring');
+  await page.getByRole('button', { name: '항목 추가' }).click();
+  const add1 = page.getByRole('dialog', { name: '정기 결제 항목 추가' });
+  await add1.getByLabel('결제 카드').selectOption({ label: '뒤로 알파 카드' });
+  await add1.getByLabel('결제 항목명').fill('뒤로 택시비');
+  await add1.getByLabel('예정 결제금액').fill('50000');
+  await add1.getByRole('button', { name: '추가' }).click();
+  await expect(page.getByText('정기 결제 항목을 추가했습니다.')).toBeVisible();
+  await page.getByRole('button', { name: '항목 추가' }).click();
+  const add2 = page.getByRole('dialog', { name: '정기 결제 항목 추가' });
+  await add2.getByLabel('결제 카드').selectOption({ label: '뒤로 베타 카드' });
+  await add2.getByLabel('결제 항목명').fill('뒤로 통신비');
+  await add2.getByLabel('예정 결제금액').fill('30000');
+  await add2.getByRole('button', { name: '추가' }).click();
+  await expect(page.getByText('정기 결제 항목을 추가했습니다.')).toBeVisible();
+
+  const changeFiltersManyTimes = async () => {
+    await page.getByRole('button', { name: '필터 펼치기' }).click();
+    const filter = page.getByRole('region', { name: '필터' });
+    const cardSelect = filter.getByLabel('카드');
+    const alphaValue = await cardSelect.evaluate((el) =>
+      [...(el as HTMLSelectElement).options].find((option) => option.textContent === '뒤로 알파 카드')?.value,
+    );
+    const betaValue = await cardSelect.evaluate((el) =>
+      [...(el as HTMLSelectElement).options].find((option) => option.textContent === '뒤로 베타 카드')?.value,
+    );
+    expect(alphaValue).toBeTruthy();
+    expect(betaValue).toBeTruthy();
+    for (let i = 0; i < 3; i += 1) {
+      await cardSelect.selectOption(betaValue!);
+      await filter.getByRole('button', { name: '미완료' }).click();
+      await cardSelect.selectOption(alphaValue!);
+      await filter.getByRole('button', { name: '완료', exact: true }).click();
+      await filter.getByRole('button', { name: '초기화' }).click();
+    }
+    await filter.getByRole('button', { name: '접기' }).click();
+    await page.getByRole('button', { name: '필터 펼치기' }).click();
+    await page.getByRole('region', { name: '필터' }).getByRole('button', { name: '미완료' }).click();
+    await page.getByRole('region', { name: '필터' }).getByRole('button', { name: '접기' }).click();
+    const list = page.getByRole('region', { name: '정기 결제 항목 목록' });
+    await list.getByRole('button', { name: '필터 해제' }).click();
+    await expect(list).toContainText('조회 결과 2건');
+  };
+  const expectMain = async () => {
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(seoulMonthLabel());
+    await expect(page.getByRole('link', { name: '뒤로 알파 카드 상세 보기' })).toBeVisible();
+  };
+
+  // 1) 메뉴 진입 후 필터 10회 이상 변경 + 초기화/해제 + 펼침/접힘 반복 후 상단 화살표
+  await page.goto('./');
+  await page.getByRole('link', { name: '정기 결제 항목' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '정기 결제 항목' })).toBeVisible();
+  await changeFiltersManyTimes();
+  await page.getByRole('button', { name: '뒤로 가기' }).click();
+  await expectMain();
+
+  // 2) 예정 금액 클릭 진입 후 필터 변경 + 상단 화살표, 스크롤 위치 유지
+  const tile = page.getByRole('link', { name: '뒤로 알파 카드 상세 보기' });
+  await tile.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  const scrollBefore = await page.evaluate(() => window.scrollY);
+  expect(scrollBefore).toBeGreaterThan(0);
+  await tile.getByText('예정 50,000원', { exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '정기 결제 항목' })).toBeVisible();
+  await expect(page.getByRole('region', { name: '필터' })).toHaveCount(0);
+  await changeFiltersManyTimes();
+  await page.getByRole('button', { name: '뒤로 가기' }).click();
+  await expectMain();
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThanOrEqual(Math.max(0, scrollBefore - 5));
+
+  // 3) 브라우저 뒤로 가기: 필터 이력을 한 단계씩 거치지 않고 메인으로 이동
+  await page.getByRole('link', { name: '정기 결제 항목' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '정기 결제 항목' })).toBeVisible();
+  await changeFiltersManyTimes();
+  await page.goBack();
+  await expectMain();
+
+  // 4) 직접 접속 후 상단 화살표
+  await page.goto('./#/recurring');
+  await expect(page.getByRole('heading', { level: 1, name: '정기 결제 항목' })).toBeVisible();
+  await changeFiltersManyTimes();
+  await page.getByRole('button', { name: '뒤로 가기' }).click();
+  await expectMain();
+});
+
 test('카드 할인율을 소수점 한 자리로 등록·수정하고 메인과 상세에 표시한다', async ({ page }) => {
   await page.goto('./#/cards/new');
   await page.getByLabel('카드 이름').fill('소수 할인 카드');

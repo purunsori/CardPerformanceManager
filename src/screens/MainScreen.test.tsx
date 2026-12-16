@@ -312,9 +312,9 @@ describe('메인 화면', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' }),
     ).toBeInTheDocument();
-    expect(screen.getByText(`${monthLabel(previous)} 기준`)).toBeInTheDocument();
+    expect(await screen.findByText(`${monthLabel(previous)} 기준`)).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '필터 펼치기' }));
+    await user.click(await screen.findByRole('button', { name: '필터 펼치기' }));
     const filterRegion = screen.getByRole('region', { name: '필터' });
     await user.click(within(filterRegion).getByRole('button', { name: '전체' }));
     await user.click(within(filterRegion).getByRole('button', { name: '완료' }));

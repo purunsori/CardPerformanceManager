@@ -514,7 +514,7 @@ describe('정기 결제 항목 화면', () => {
     renderApp(`/recurring?month=${current}`);
     await screen.findByRole('heading', { level: 1, name: '정기 결제 항목' });
 
-    await user.click(screen.getByRole('button', { name: '필터 펼치기' }));
+    await user.click(await screen.findByRole('button', { name: '필터 펼치기' }));
     const filterRegion = screen.getByRole('region', { name: '필터' });
     const cardSelect = within(filterRegion).getByLabelText('카드');
     for (let i = 0; i < 3; i += 1) {

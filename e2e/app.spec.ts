@@ -196,10 +196,10 @@ test('카드 상세 진입은 문서 스크롤을 초기화하고 입력·복귀
   expect(topSelectionY).toBe(0);
   await page.setViewportSize({ width: 360, height: 640 });
   await page.evaluate(() => { document.scrollingElement!.scrollTop = 80; });
-  const amountBeforeSave = await page.evaluate(() => document.scrollingElement!.scrollTop);
   for (const digit of ['1', '2', '3']) {
     await page.getByRole('group', { name: '숫자 키패드' }).getByRole('button', { name: digit, exact: true }).click();
   }
+  const amountBeforeSave = await page.evaluate(() => document.scrollingElement!.scrollTop);
   await page.getByRole('button', { name: '사용금액 추가' }).click();
   await expect(page.getByText('123원 추가 완료')).toBeVisible();
   await expect(page.getByRole('region', { name: '사용 내역' })).toContainText('123원');

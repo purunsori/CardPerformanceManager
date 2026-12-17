@@ -195,7 +195,7 @@ test('카드 상세 진입은 문서 스크롤을 초기화하고 입력·복귀
   const topSelectionY = await enterDetail(names[0]!);
   expect(topSelectionY).toBe(0);
   await page.setViewportSize({ width: 360, height: 640 });
-  await page.evaluate(() => { document.scrollingElement!.scrollTop = 80; });
+  await page.evaluate(() => { document.scrollingElement!.scrollTop = 100; });
   for (const digit of ['1', '2', '3']) {
     await page.getByRole('group', { name: '숫자 키패드' }).getByRole('button', { name: digit, exact: true }).click();
   }

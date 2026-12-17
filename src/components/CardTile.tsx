@@ -26,12 +26,16 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
         ? 'text-green-800 dark:text-green-300'
         : 'text-slate-600 dark:text-slate-300';
 
-  const goToRecurring = () => {
+  const saveMainScroll = () => {
     try {
       window.sessionStorage.setItem(`cpm.main-scroll:${month}`, String(window.scrollY));
     } catch {
       // 저장소를 사용할 수 없으면 스크롤 복원만 생략한다.
     }
+  };
+
+  const goToRecurring = () => {
+    saveMainScroll();
     navigate(`/recurring?month=${month}&cardId=${card.cardId}&status=incomplete`);
   };
 
@@ -40,6 +44,7 @@ export function CardTile({ card, month }: { card: CardSummary; month: string }) 
       to={`/cards/${card.cardId}?month=${month}`}
       className={`panel block transition-shadow hover:shadow-md active:shadow-sm ${theme.card}`}
       aria-label={`${card.name} 상세 보기`}
+      onClick={saveMainScroll}
     >
       <div className="flex items-start justify-between gap-2">
         <h3 className="min-w-0 text-lg font-bold">{card.name}</h3>

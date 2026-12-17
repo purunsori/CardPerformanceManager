@@ -28,7 +28,6 @@ export function AmountPad({ onAdd, disabled = false }: AmountPadProps) {
   const [status, setStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const parsed = parseMoneyInput(digits);
   const canSubmit = digits.length > 0 && parsed.ok && !saving && !disabled;
@@ -94,7 +93,6 @@ export function AmountPad({ onAdd, disabled = false }: AmountPadProps) {
       await onAdd(parsed.value);
       setDigits('');
       setStatus(`${formatWon(parsed.value)} 추가 완료`);
-      inputRef.current?.focus();
     } catch (submitError) {
       setError(toErrorMessage(submitError));
     } finally {
@@ -115,7 +113,6 @@ export function AmountPad({ onAdd, disabled = false }: AmountPadProps) {
       <div className="mt-2">
         <div className="flex items-end gap-2">
           <input
-            ref={inputRef}
             id="entry-amount"
             type="text"
             inputMode="none"

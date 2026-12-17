@@ -151,6 +151,107 @@ test('카드 상세 2×2 요약은 글꼴을 유지하고 자체 키패드로 �
   await expect(cardName).toHaveValue('다른 입력7');
 });
 
+test('카드 상세 진입은 문서 스크롤을 초기화하고 입력·복귀에서는 위치를 보존한다', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 915 });
+  const names = Array.from({ length: 8 }, (_, index) => `스크롤 검증 카드 ${index + 1}`);
+  for (const name of names) await createCard(page, name, '1000000');
+  await page.goto('./');
+
+  const mainLink = (name: string) => page.getByRole('link', { name: `${name} 상세 보기` });
+  await expect(mainLink(names[7]!)).toBeVisible();
+  const currentMonthHref = await mainLink(names[0]!).getAttribute('href');
+  const currentMonth = currentMonthHref?.match(/[?&]month=(\d{4}-\d{2})/)?.[1] ?? null;
+  expect(currentMonth).toMatch(/^\d{4}-\d{2}$/);
+
+  const enterDetail = async (name: string) => {
+    const link = mainLink(name);
+    await link.scrollIntoViewIfNeeded();
+    const mainY = await page.evaluate(() => document.scrollingElement!.scrollTop);
+    await link.click();
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+    const position = await page.getByRole('region', { name: '카드 실적 요약' }).evaluate((summary) => ({
+      top: summary.getBoundingClientRect().top,
+      scrollTop: document.scrollingElement!.scrollTop,
+      headerBottom: document.querySelector('header')!.getBoundingClientRect().bottom,
+    }));
+    expect(position.scrollTop).toBe(0);
+    expect(position.top).toBeGreaterThanOrEqual(position.headerBottom - 1);
+    return mainY;
+  };
+  const returnToMainAt = async (expectedY: number) => {
+    await page.getByRole('button', { name: '뒤로 가기' }).click();
+    await expect(mainLink(names[0]!)).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(expectedY);
+  };
+  const setMainScroll = async (y: number) => {
+    await page.evaluate((scrollTop) => {
+      document.scrollingElement!.scrollTop = scrollTop;
+    }, y);
+    return page.evaluate(() => document.scrollingElement!.scrollTop);
+  };
+
+  // Main top -> detail top; saving keeps the detail scroll position.
+  await setMainScroll(0);
+  const topSelectionY = await enterDetail(names[0]!);
+  expect(topSelectionY).toBe(0);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.evaluate(() => { document.scrollingElement!.scrollTop = 100; });
+  for (const digit of ['1', '2', '3']) {
+    await page.getByRole('group', { name: '숫자 키패드' }).getByRole('button', { name: digit, exact: true }).click();
+  }
+  const amountBeforeSave = await page.evaluate(() => document.scrollingElement!.scrollTop);
+  await page.getByRole('button', { name: '사용금액 추가' }).click();
+  await expect(page.getByText('123원 추가 완료')).toBeVisible();
+  await expect(page.getByRole('region', { name: '사용 내역' })).toContainText('123원');
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(amountBeforeSave);
+  expect(await page.getByRole('textbox', { name: '사용금액' }).evaluate((input) => document.activeElement === input))
+    .toBe(false);
+  await page.evaluate(() => {
+    const root = document.scrollingElement!;
+    root.scrollTop = root.scrollHeight - root.clientHeight;
+  });
+  const detailBottom = await page.evaluate(() => document.scrollingElement!.scrollTop);
+  expect(detailBottom).toBeGreaterThan(0);
+  await returnToMainAt(topSelectionY);
+
+  // Middle -> detail top -> scroll detail bottom -> restore the exact main position.
+  const middleY = await setMainScroll(400);
+  expect(middleY).toBeGreaterThan(0);
+  const selectedFromMiddleY = await enterDetail(names[3]!);
+  expect(selectedFromMiddleY).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    const root = document.scrollingElement!;
+    root.scrollTop = root.scrollHeight - root.clientHeight;
+  });
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBeGreaterThan(0);
+  await returnToMainAt(selectedFromMiddleY);
+
+  // Re-enter the same card, then select another card from the restored bottom.
+  const reentryY = await enterDetail(names[3]!);
+  await returnToMainAt(reentryY);
+  const bottomY = await page.evaluate(() => {
+    const root = document.scrollingElement!;
+    root.scrollTop = root.scrollHeight - root.clientHeight;
+    return root.scrollTop;
+  });
+  expect(bottomY).toBeGreaterThan(middleY);
+  const bottomSelectionY = await enterDetail(names[7]!);
+  expect(bottomSelectionY).toBeGreaterThan(middleY);
+  await returnToMainAt(bottomSelectionY);
+
+  // Start a new month, select the previous (historical) month, and enter its card.
+  await page.goto('./#/settings');
+  await page.getByRole('button', { name: `새 달 시작 (${seoulMonthLabel(1)})` }).click();
+  await page.getByRole('dialog', { name: '새 달을 시작할까요?' }).getByRole('button', { name: '시작' }).click();
+  await expect(page.getByText(`${seoulMonthLabel(1)}을 시작했습니다.`)).toBeVisible();
+  await page.goto('./');
+  await page.getByRole('button', { name: '이전 달' }).click();
+  await expect(mainLink(names[0]!)).toHaveAttribute('href', new RegExp(`month=${currentMonth}`));
+  await setMainScroll(350);
+  await enterDetail(names[5]!);
+  await expect(page).toHaveURL(new RegExp(`month=${currentMonth}`));
+});
+
 test('카드 분류 색과 완료 상태를 양쪽 테마에서 구분하고 텍스트 명암비를 유지한다', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await createCard(page, '파랑 테스트', '100000');

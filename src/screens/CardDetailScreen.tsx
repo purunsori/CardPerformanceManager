@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useApp } from '../app/AppContext';
 import { AmountPad } from '../components/AmountPad';
@@ -29,6 +29,11 @@ export function CardDetailScreen() {
   const requestedMonth = requested && isValidMonthKey(requested) ? requested : null;
   const entryKey = `${cardId}:${location.key}:${searchParams.toString()}`;
   const [fixedMonth, setFixedMonth] = useState<{ key: string; month: string } | null>(null);
+  useLayoutEffect(() => {
+    const scrollContainer = document.scrollingElement;
+    if (scrollContainer) scrollContainer.scrollTop = 0;
+  }, [entryKey]);
+
   useEffect(() => {
     if (fixedMonth?.key === entryKey) return;
     const month = requestedMonth ?? activeMonth;

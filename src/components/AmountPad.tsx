@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { formatWon, MAX_AMOUNT, parseMoneyInput } from '../domain/money';
+import type { KeyboardEvent } from 'react';
+import { formatNumber, formatWon, MAX_AMOUNT, parseMoneyInput } from '../domain/money';
 import { toErrorMessage } from '../domain/errors';
 import { Keypad } from './Keypad';
 
@@ -58,6 +59,22 @@ export function AmountPad({ onAdd, disabled = false }: AmountPadProps) {
     setDigits(String(next));
   };
 
+  const handlePhysicalKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (/^\d$/.test(event.key)) {
+      event.preventDefault();
+      append(event.key);
+    } else if (event.key === 'Backspace') {
+      event.preventDefault();
+      backspace();
+    } else if (event.key === 'Delete') {
+      event.preventDefault();
+      changeDigits('');
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      void submit();
+    }
+  };
+
   const submit = async () => {
     if (savingRef.current || disabled) return;
     if (!digits) {
@@ -87,7 +104,7 @@ export function AmountPad({ onAdd, disabled = false }: AmountPadProps) {
   };
 
   return (
-    <section aria-labelledby="amount-heading" className="panel">
+    <section aria-labelledby="amount-heading" className="panel p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="amount-heading" className="text-sm font-bold">
           사용금액 입력
@@ -95,31 +112,27 @@ export function AmountPad({ onAdd, disabled = false }: AmountPadProps) {
         <span className="hint">카드사 실적 인정금액 기준</span>
       </div>
 
-      <div className="mt-3">
-        <label htmlFor="entry-amount" className="label">
-          사용금액
-        </label>
-        <div className="mt-1 flex items-end gap-2">
+      <div className="mt-2">
+        <div className="flex items-end gap-2">
           <input
             ref={inputRef}
             id="entry-amount"
             type="text"
-            inputMode="numeric"
+            inputMode="none"
+            readOnly
+            onKeyDown={handlePhysicalKey}
+            aria-label="사용금액"
             autoComplete="off"
             maxLength={9}
-            value={digits}
-            onChange={(event) => changeDigits(event.target.value)}
+            value={digits ? formatNumber(Number(digits)) : ''}
             placeholder="0"
-            aria-describedby={error ? 'entry-amount-error' : 'entry-amount-help'}
+            aria-describedby={error ? 'entry-amount-error' : undefined}
             aria-invalid={error ? true : undefined}
-            className="field-input text-right text-2xl font-bold tabular"
+            className="field-input py-1 text-right text-2xl font-bold tabular"
             disabled={disabled}
           />
           <span className="pb-2 text-lg font-semibold">원</span>
         </div>
-        <p id="entry-amount-help" className="hint mt-1">
-          입력 중: {formatWon(digits.length > 0 ? Number(digits) : 0)}
-        </p>
         {error ? (
           <p id="entry-amount-error" role="alert" className="mt-1 text-sm font-semibold text-rose-600 dark:text-rose-400">
             {error}
@@ -127,7 +140,7 @@ export function AmountPad({ onAdd, disabled = false }: AmountPadProps) {
         ) : null}
       </div>
 
-      <div className="mt-3 grid grid-cols-4 gap-2">
+      <div className="mt-2 grid grid-cols-4 gap-1">
         {QUICK_AMOUNTS.map((quick) => (
           <button
             key={quick.amount}
@@ -142,17 +155,19 @@ export function AmountPad({ onAdd, disabled = false }: AmountPadProps) {
         ))}
       </div>
 
-      <div className="mt-3">
+      <div className="mt-2">
         <Keypad onDigit={append} onBackspace={backspace} disabled={disabled || saving} />
       </div>
 
-      <button type="button" className="btn-primary mt-3 w-full" onClick={() => void submit()} disabled={!canSubmit} aria-busy={saving}>
+      <button type="button" className="btn-primary mt-2 w-full" onClick={() => void submit()} disabled={!canSubmit} aria-busy={saving}>
         {saving ? '저장 중...' : '사용금액 추가'}
       </button>
 
-      <p role="status" aria-live="polite" className="mt-2 min-h-5 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
-        {status ?? ''}
-      </p>
+      {status ? (
+        <p role="status" aria-live="polite" className="mt-1 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+          {status}
+        </p>
+      ) : null}
     </section>
   );
 }

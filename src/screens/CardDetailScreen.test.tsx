@@ -42,7 +42,10 @@ describe('카드 상세 화면', () => {
     for (const digit of ['1', '0', '0', '0', '0']) {
       await user.click(screen.getByRole('button', { name: digit }));
     }
-    expect(screen.getByLabelText('사용금액')).toHaveValue('10000');
+    expect(screen.getByLabelText('사용금액')).toHaveValue('10,000');
+    expect(screen.getByLabelText('사용금액')).toHaveAttribute('readonly');
+    expect(screen.getByLabelText('사용금액')).toHaveAttribute('inputmode', 'none');
+    expect(screen.queryByText('사용금액', { exact: true })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '사용금액 추가' }));
 
@@ -72,17 +75,17 @@ describe('카드 상세 화면', () => {
     const input = screen.getByLabelText('사용금액');
 
     await user.click(screen.getByRole('button', { name: '+1만원 더하기' }));
-    expect(input).toHaveValue('10000');
+    expect(input).toHaveValue('10,000');
     await user.click(screen.getByRole('button', { name: '+3만원 더하기' }));
-    expect(input).toHaveValue('40000');
+    expect(input).toHaveValue('40,000');
     await user.click(screen.getByRole('button', { name: '+5만원 더하기' }));
-    expect(input).toHaveValue('90000');
+    expect(input).toHaveValue('90,000');
     await user.click(screen.getByRole('button', { name: '+10만원 더하기' }));
-    expect(input).toHaveValue('190000');
+    expect(input).toHaveValue('190,000');
 
     // 한 글자 지우기
     await user.click(screen.getByRole('button', { name: '한 글자 지우기' }));
-    expect(input).toHaveValue('19000');
+    expect(input).toHaveValue('19,000');
 
     await user.click(screen.getByRole('button', { name: '사용금액 추가' }));
     expect(await screen.findByText('19,000원 추가 완료')).toBeInTheDocument();
@@ -91,6 +94,24 @@ describe('카드 상세 화면', () => {
   it('금액이 비어 있으면 추가 버튼이 비활성화된다', async () => {
     await setupCard();
     expect(screen.getByRole('button', { name: '사용금액 추가' })).toBeDisabled();
+  });
+
+  it('카드 상세 입력창에서만 물리 키보드 숫자·Backspace·Delete를 처리한다', async () => {
+    await setupCard();
+    const input = screen.getByLabelText('사용금액');
+
+    fireEvent.keyDown(input, { key: '1' });
+    fireEvent.keyDown(input, { key: '2' });
+    fireEvent.keyDown(input, { key: '3' });
+    fireEvent.keyDown(input, { key: '4' });
+    expect(input).toHaveValue('1,234');
+
+    fireEvent.keyDown(input, { key: 'Backspace' });
+    expect(input).toHaveValue('123');
+    fireEvent.keyDown(input, { key: 'Delete' });
+    expect(input).toHaveValue('');
+    expect(input).toHaveAttribute('readonly');
+    expect(input).toHaveAttribute('inputmode', 'none');
   });
 
   it('연속 클릭해도 한 번만 저장된다(중복 제출 방지)', async () => {
@@ -189,7 +210,9 @@ describe('카드 상세 화면', () => {
     expect(within(summary).getByText('60,000원')).toBeInTheDocument();
 
     // 등록
-    await user.type(screen.getByLabelText('사용금액'), '10000');
+    for (const digit of '10000') {
+      await user.click(screen.getByRole('button', { name: digit }));
+    }
     await user.click(screen.getByRole('button', { name: '사용금액 추가' }));
     expect(await screen.findByText('10,000원 추가 완료')).toBeInTheDocument();
     await waitFor(() => {
@@ -300,8 +323,10 @@ describe('카드 상세 화면', () => {
 
     await writeActiveMonth(addMonths(current, 1), db);
     fireEvent(document, new Event('visibilitychange'));
-    const input = await screen.findByLabelText('사용금액');
-    await user.type(input, '1000');
+    await screen.findByLabelText('사용금액');
+    for (const digit of '1000') {
+      await user.click(screen.getByRole('button', { name: digit }));
+    }
     await user.click(screen.getByRole('button', { name: '사용금액 추가' }));
 
     expect(await screen.findByText('1,000원 추가 완료')).toBeInTheDocument();

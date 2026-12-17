@@ -157,24 +157,24 @@ export function CardDetailScreen() {
                 ) : null}
               </div>
 
-              <dl className="mt-4 grid grid-cols-2 gap-3">
-                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+              <dl className="mt-3 grid grid-cols-2 gap-x-2 gap-y-2">
+                <div className="min-w-0">
                   <dt className="hint">월 목표</dt>
                   <dd className="tabular mt-1 text-lg font-bold">{formatWon(card.target)}</dd>
                 </div>
-                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <div className="min-w-0">
                   <dt className="hint">누적 사용</dt>
                   <dd className="tabular mt-1 text-lg font-bold text-indigo-800 dark:text-indigo-200">
                     {formatWon(card.cumulative)}
                   </dd>
                 </div>
-                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <div className="min-w-0">
                   <dt className="hint">남은 잔액</dt>
                   <dd className="tabular mt-1 text-lg font-bold text-emerald-800 dark:text-emerald-200">
                     {formatWon(card.balance)}
                   </dd>
                 </div>
-                <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <div className="min-w-0">
                   <dt className="hint">달성률</dt>
                   <dd className="tabular mt-1 text-lg font-bold">{progressPercent(card.progress)}%</dd>
                 </div>

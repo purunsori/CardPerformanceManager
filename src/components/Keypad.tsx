@@ -10,14 +10,14 @@ interface KeypadProps {
 
 export function Keypad({ onDigit, onBackspace, disabled = false }: KeypadProps) {
   return (
-    <div className="grid grid-cols-3 gap-2" role="group" aria-label="숫자 키패드">
+    <div className="grid grid-cols-3 gap-1" role="group" aria-label="숫자 키패드">
       {KEYS.map((key) =>
         key === 'backspace' ? (
           <button
             key={key}
             type="button"
             aria-label="한 글자 지우기"
-            className="btn-secondary min-h-14 text-xl"
+            className="btn-secondary min-h-11 text-xl"
             onClick={onBackspace}
             disabled={disabled}
           >
@@ -27,7 +27,7 @@ export function Keypad({ onDigit, onBackspace, disabled = false }: KeypadProps) 
           <button
             key={key}
             type="button"
-            className="btn-secondary min-h-14 text-xl font-bold"
+            className="btn-secondary min-h-11 text-xl font-bold"
             onClick={() => onDigit(key)}
             disabled={disabled}
           >
